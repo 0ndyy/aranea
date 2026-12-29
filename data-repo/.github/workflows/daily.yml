@@ -1,0 +1,34 @@
+name: Daily update
+on:
+  schedule:
+    - cron: '17 20 * * *' # 21:17 or 22:17 in Prague, after European markets close
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency: daily
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+        working-directory: job
+      - run: node daily.mjs
+        working-directory: job
+        env:
+          T212_KEY: ${{ secrets.T212_KEY }}
+          T212_SECRET: ${{ secrets.T212_SECRET }}
+          JOB_SIGN_KEY: ${{ secrets.JOB_SIGN_KEY }}
+      - name: Save
+        run: |
+          git config user.name aranea-daily
+          git config user.email aranea-daily@users.noreply.github.com
+          git add daily
+          git diff --cached --quiet && exit 0
+          git commit -qm "Daily update"
+          git pull -q --rebase
+          git push -q

@@ -1,0 +1,174 @@
+// Turns the saved records into everything the screens show. Nothing here changes any data.
+import { all, type Account, type Holding, type Recs, type Risk, type Tx, type Snap, type Invest, type Settings } from './model.ts';
+import { addDays, addMonths, daysBetween, monthEnd, monthOf, shiftMonth, shortDay, shortMonth, monthName, today as realToday, type Day } from './dates.ts';
+import { guess, INCOME, INVEST, merchantKey, NONE, OWN, plain } from './categories.ts';
+import { sameAccount } from './george.ts';
+import { CURRENCIES, FALLBACK_RATES, type Rates } from './money.ts';
+
+export interface T { id: string; acc: string; date: Day; amt: number; cur: string; czk: number; name: string; note: string; partner: string; orig?: { amt: number; cur: string };
+  cat: string; own: boolean; invest: boolean; spend: number; income: number; key: string; docs: string[]; noDoc: boolean; typed: boolean }
+export interface Source { id: string; name: string; color: string; group: 'bank' | 'invest' | 'thing'; at: (d: Day) => number; now: number }
+export interface HoldRow { id: string; name: string; where: string; whereId: string; risk?: Risk; cur: string; value: number; czk: number; gain?: number; cash?: boolean; typed?: boolean }
+export interface SubRow { key: string; id?: string; name: string; amt: number; cur: string; czk: number; every: 'month' | 'year'; next: Day; found: boolean }
+export interface Change { name: string; amt: number; go?: 'spending' | 'invest'; note?: string }
+
+export const PART_COLORS = ['#E3B04B', '#D3D8E0', '#969EAB', '#626A77', '#454C57'];
+const sum = <A,>(a: A[], f: (x: A) => number) => a.reduce((s, x) => s + f(x), 0);
+const lastBy = <A extends { date: Day }>(sorted: A[], d: Day): A | undefined => { let lo = 0, hi = sorted.length; while (lo < hi) { const m = (lo + hi) >> 1; if (sorted[m].date <= d) lo = m + 1; else hi = m; } return sorted[lo - 1]; };
+
+export function compute(recs: Recs, now: Day = realToday()) {
+  const settings: Settings = all(recs, 'settings')[0]?.v ?? {};
+  // ---- exchange rates: each day uses the latest known rate, days before the first one use the first
+  const rateDays = all(recs, 'rate').map(r => r.v).sort((a, b) => a.date < b.date ? -1 : 1);
+  const rate = (cur: string, d: Day = now): number => {
+    if (cur === 'CZK') return 1;
+    for (let r = lastBy(rateDays, d), i = r ? rateDays.indexOf(r) : -1; i >= 0; i--) if (rateDays[i].rates[cur]) return rateDays[i].rates[cur];
+    return rateDays.find(r => r.rates[cur])?.rates[cur] ?? FALLBACK_RATES[cur] ?? 1;
+  };
+  const czk = (amt: number, cur: string, d: Day = now) => amt * rate(cur, d);
+  const ratesNow: Rates = Object.fromEntries(Object.keys(CURRENCIES).map(c => [c, rate(c)]));
+  const rateDate = rateDays.at(-1)?.date;
+
+  const accounts = all(recs, 'account'), banks = accounts.filter(a => a.v.kind === 'bank'), brokers = accounts.filter(a => a.v.kind === 'broker');
+  const docs = all(recs, 'doc').sort((a, b) => a.v.date < b.v.date ? 1 : -1);
+  const docsOf = new Map<string, string[]>(); docs.forEach(d => { if (d.v.tx) docsOf.set(d.v.tx, [...docsOf.get(d.v.tx) ?? [], d.id]); });
+  const rules = new Map(all(recs, 'rule').map(r => [r.v.key, r.v.cat]));
+
+  // ---- payments
+  const raw = all(recs, 'tx').sort((a, b) => a.v.date === b.v.date ? (a.id < b.id ? -1 : 1) : a.v.date < b.v.date ? 1 : -1);
+  const ownIds = findOwn(raw, banks);
+  const txs: T[] = raw.map(({ id, v }) => {
+    const key = merchantKey(v.name), own = v.cat ? v.cat === OWN : ownIds.has(id);
+    const cat = own ? OWN : v.cat ?? rules.get(key) ?? guess(`${v.name} ${v.note ?? ''}`, v.amt) ?? NONE;
+    const isOwn = cat === OWN, invest = cat === INVEST, k = czk(v.amt, v.cur, v.date), income = !isOwn && !invest && cat === INCOME ? k : 0;
+    return { id, acc: v.acc, date: v.date, amt: v.amt, cur: v.cur, czk: k, name: v.name, note: v.note ?? '', partner: v.partner ?? '', orig: v.orig, cat, own: isOwn, invest,
+      income, spend: isOwn || invest || cat === INCOME ? 0 : -k, key, docs: docsOf.get(id) ?? [], noDoc: !!v.noDoc, typed: v.src === 'typed' };
+  });
+  const firstTx = txs.at(-1)?.date;
+
+  // ---- what each place is worth on any day
+  const contrib = (re: RegExp, from: Day, to: Day) => -sum(txs.filter(t => t.invest && t.date > from && t.date <= to && re.test(plain(`${t.name} ${t.note}`))), t => t.czk);
+  const bankAt = (id: string, a: Account) => {
+    const list = raw.filter(t => t.v.acc === id).map(t => ({ id: t.id, date: t.v.date, amt: t.v.amt })), an = a.anchor, seen = new Set(an?.seen);
+    return (d: Day) => { let b = an?.amt ?? 0; if (!an) { for (const t of list) if (t.date <= d) b += t.amt; return b; }
+      for (const t of list) { const after = t.date > an.date || (t.date === an.date && !seen.has(t.id)); if (after && t.date <= d) b += t.amt; else if (!after && t.date > d) b -= t.amt; } return b; };
+  };
+  const snaps = all(recs, 'snap').map(s => s.v).sort((a, b) => a.date < b.date ? -1 : 1);
+  const snapsOf = (id: string) => snaps.filter(s => s.acc === id);
+  const T212 = /trading ?212/;
+  const brokerAt = (id: string) => { const l = snapsOf(id); return (d: Day) => { if (!l.length) return 0; const s = lastBy(l, d); if (s) return czk(s.total, s.cur, d); return Math.max(0, czk(l[0].total, l[0].cur, l[0].date) - contrib(T212, d, l[0].date)); }; };
+  const invests = all(recs, 'invest'), things = all(recs, 'thing').sort((a, b) => a.v.date < b.v.date ? 1 : -1);
+  const word = (v: Invest) => new RegExp(plain(v.where || v.name).split(/\s+/)[0].replace(/[^a-z0-9]/g, '') || '$^');
+  const investAt = (v: Invest) => { const l = [...v.values].sort((a, b) => a.date < b.date ? -1 : 1), re = word(v); return (d: Day) => { if (!l.length) return 0; const x = lastBy(l, d); return x ? czk(x.amt, v.cur, d) : Math.max(0, czk(l[0].amt, v.cur, l[0].date) - contrib(re, d, l[0].date)); }; };
+  const groups = new Map<string, typeof invests>(); invests.forEach(i => { const w = i.v.where?.trim() || i.v.name; groups.set(w, [...groups.get(w) ?? [], i]); });
+
+  const src: Omit<Source, 'color' | 'now'>[] = [
+    ...banks.map(b => { const at = bankAt(b.id, b.v); return { id: b.id, name: b.v.name, group: 'bank' as const, at: (d: Day) => czk(at(d), b.v.cur, d) }; }),
+    ...brokers.filter(b => snapsOf(b.id).length).map(b => ({ id: b.id, name: b.v.name, group: 'invest' as const, at: brokerAt(b.id) })),
+    ...[...groups].map(([w, l]) => { const f = l.map(i => investAt(i.v)); return { id: 'where:' + w, name: w, group: 'invest' as const, at: (d: Day) => sum(f, g => g(d)) }; }),
+    ...(things.length ? [{ id: 'things', name: 'Things I own', group: 'thing' as const, at: (d: Day) => sum(things.filter(t => t.v.date <= d), t => czk(t.v.amt, t.v.cur, d)) }] : []),
+  ];
+  const sources: Source[] = src.map(s => ({ ...s, now: s.at(now), color: '' })).sort((a, b) => b.now - a.now); sources.forEach((s, i) => { s.color = PART_COLORS[Math.min(i, 4)]; });
+  const groupAt = (g: Source['group'], d: Day) => sum(sources.filter(s => s.group === g), s => s.at(d));
+  const netAt = (d: Day) => sum(sources, s => s.at(d));
+  const net = sum(sources, s => s.now), hasMoney = sources.length > 0;
+  const starts = [firstTx, ...snaps.map(s => s.date), ...invests.flatMap(i => i.v.values.map(v => v.date)), ...things.map(t => t.v.date)].filter((x): x is Day => !!x).sort();
+  const start = starts[0] ?? now;
+
+  // ---- graph
+  const series = (range: 'm1' | 'm6' | 'y1') => {
+    let days: Day[];
+    if (range === 'm1') { const from = shiftMonth(now, -1) > start ? shiftMonth(now, -1) : start, n = Math.min(10, Math.max(1, daysBetween(from, now))); days = Array.from({ length: n + 1 }, (_, i) => addDays(from, Math.round(i * daysBetween(from, now) / n))); }
+    else { const n = range === 'm6' ? 6 : 12; days = Array.from({ length: n }, (_, i) => monthEnd(addMonths(monthOf(now), i - n))).filter(d => d >= start).concat(now); if (days.length < 4 && start < now) return series('m1'); }
+    return [...new Set(days)].map(d => ({ date: d, label: d === now ? 'Today' : range === 'm1' || d !== monthEnd(monthOf(d)) ? shortDay(d, now) : shortMonth(monthOf(d)), net: netAt(d) }));
+  };
+
+  // ---- what moved the total between two days. The rows always add up to the whole change.
+  const changes = (from: Day, to: Day): { rows: Change[]; total: number } => {
+    const rows: Change[] = [], inside = txs.filter(t => t.date > from && t.date <= to && t.acc); let fx = 0; const fxCur = new Set<string>();
+    const total = netAt(to) - netAt(from);
+    for (const s of sources.filter(s => s.group === 'invest')) {
+      const b = brokers.find(b => b.id === s.id); let d = s.at(to) - s.at(from);
+      d -= b ? contrib(T212, from, to) : sum(groups.get(s.name) ?? [], i => 0) + contrib(new RegExp(plain(s.name).split(/\s+/)[0].replace(/[^a-z0-9]/g, '') || '$^'), from, to);
+      const cur = b ? snapsOf(b.id)[0].cur : groups.get(s.name)![0].v.cur;
+      if (cur !== 'CZK') { const e = s.at(from) * (rate(cur, to) / rate(cur, from) - 1); d -= e; if (Math.abs(e) >= 1) { fx += e; fxCur.add(cur); } }
+      rows.push({ name: b ? `${s.name} prices` : s.name, amt: d, go: 'invest' });
+    }
+    const only = [...fxCur]; if (only.length) rows.push({ name: only.length === 1 && only[0] === 'EUR' ? 'Euro to crown rate' : 'Exchange rates', amt: fx });
+    const inc = sum(inside, t => t.income), sp = sum(inside, t => t.spend), th = sum(things.filter(t => t.v.date > from && t.v.date <= to), t => czk(t.v.amt, t.v.cur, t.v.date));
+    rows.push({ name: 'Money in', amt: inc }, { name: 'Spending', amt: -sp, go: 'spending' }, { name: 'New things I own', amt: th });
+    const rest = total - sum(rows, r => r.amt); rows.push({ name: 'Other moves', amt: rest, note: 'transfers and rounding' });
+    return { rows: rows.filter(r => Math.abs(r.amt) >= 1), total };
+  };
+
+  // ---- months of spending
+  const month = (ym: string) => { const list = txs.filter(t => monthOf(t.date) === ym), cats = new Map<string, number>(); list.forEach(t => { if (t.spend) cats.set(t.cat, (cats.get(t.cat) ?? 0) + t.spend); });
+    return { list, spent: sum(list, t => t.spend), income: sum(list, t => t.income), cats: [...cats].filter(c => c[1] > 0.5).sort((a, b) => b[1] - a[1]).map(([name, amt]) => ({ name, amt })) }; };
+  const uncategorised = txs.filter(t => t.cat === NONE);
+
+  // ---- subscriptions: the same shop, a similar amount, evenly spaced
+  const saved = all(recs, 'sub'), hidden = new Set(saved.filter(s => s.v.hidden).map(s => s.v.key)), subs: SubRow[] = [];
+  const byKey = new Map<string, T[]>(); txs.forEach(t => { if (t.spend > 0) byKey.set(t.key, [...byKey.get(t.key) ?? [], t]); });
+  for (const [key, l] of byKey) {
+    if (hidden.has(key)) continue;
+    const gaps = l.slice(1).map((t, i) => daysBetween(t.date, l[i].date)), steady = (a: number, b: number) => gaps.length > 0 && gaps.every(g => g >= a && g <= b), amts = l.map(t => t.spend), mid = [...amts].sort((a, b) => a - b)[amts.length >> 1];
+    const even = amts.every(a => Math.abs(a - mid) <= mid * 0.2), known = l[0].cat === 'Subscriptions';
+    const every = steady(26, 35) && even && (l.length >= 3 || known) ? 'month' as const : steady(350, 380) && even && !['Shopping', 'Food', 'Clothes', 'Fun', 'Travel'].includes(l[0].cat) ? 'year' as const : null; if (!every) continue;
+    let next = shiftMonth(l[0].date, every === 'month' ? 1 : 12); if (daysBetween(next, now) > 12) continue; if (next < now) next = now;
+    const o = l[0].orig; subs.push({ key, name: l[0].name, amt: o ? -o.amt : -l[0].amt, cur: o ? o.cur : l[0].cur, czk: l[0].spend, every, next, found: true });
+  }
+  for (const s of saved) if (!s.v.hidden) { let next = s.v.next; while (next < now) next = shiftMonth(next, s.v.every === 'month' ? 1 : 12); subs.push({ key: s.id, id: s.id, name: s.v.name, amt: s.v.amt, cur: s.v.cur, czk: czk(s.v.amt, s.v.cur), every: s.v.every, next, found: false }); }
+  subs.sort((a, b) => a.next < b.next ? -1 : 1);
+  const subMonth = sum(subs, s => s.every === 'month' ? s.czk : 0), subYear = sum(subs, s => s.every === 'month' ? s.czk * 12 : s.czk);
+
+  // ---- investments
+  const risks = new Map(all(recs, 'risk').map(r => [r.id, r.v.risk]));
+  const holds: HoldRow[] = [
+    ...brokers.flatMap(b => { const s = snapsOf(b.id).at(-1); return s ? s.items.map((h: Holding) => ({ id: h.id, name: h.name, where: b.v.name, whereId: b.id, risk: risks.get('risk:' + h.id) ?? (h.cash ? 'low' as const : undefined), cur: h.cur, value: h.value, czk: czk(h.value, h.cur), gain: h.cost == null ? undefined : czk(h.value - h.cost, h.cur), cash: h.cash })) : []; }),
+    ...invests.map(i => { const v = [...i.v.values].sort((a, b) => a.date < b.date ? 1 : -1)[0]?.amt ?? 0; return { id: i.id, name: i.v.name, where: i.v.where?.trim() || i.v.name, whereId: 'where:' + (i.v.where?.trim() || i.v.name), risk: i.v.risk, cur: i.v.cur, value: v, czk: czk(v, i.v.cur), gain: i.v.cost == null ? undefined : czk(v - i.v.cost, i.v.cur), typed: true }; }),
+  ].sort((a, b) => b.czk - a.czk);
+  const investNow = sum(holds, h => h.czk), gain = sum(holds, h => h.gain ?? 0), gainKnown = holds.some(h => h.gain !== undefined);
+  const snapDate = (id: string) => snapsOf(id).at(-1)?.date;
+
+  // ---- forecast: bank money only
+  const incomes = all(recs, 'income').sort((a, b) => a.v.date < b.v.date ? -1 : 1);
+  const bankNow = groupAt('bank', now), cushion = settings.cushion ?? 0;
+  const full = Array.from({ length: 6 }, (_, i) => addMonths(monthOf(now), i - 6)).filter(m => firstTx && m >= monthOf(firstTx)).map(m => month(m).spent).sort((a, b) => a - b);
+  const typical = full.length ? Math.max(500, Math.round(full[full.length >> 1] / 500) * 500) : 8000, spendPlan = settings.spend ?? typical;
+  const forecast = (spend: number) => {
+    const past = Array.from({ length: 6 }, (_, i) => monthEnd(addMonths(monthOf(now), i - 6))).filter(d => d >= start).map(d => ({ ym: monthOf(d), v: groupAt('bank', d) }));
+    let b = bankNow; const left = (daysBetween(now, monthEnd(monthOf(now)))) / 30;
+    const next = Array.from({ length: 7 }, (_, i) => { const ym = addMonths(monthOf(now), i), inc = sum(incomes, r => { let s = 0; for (let k = 0; k < r.v.months; k++) if (monthOf(shiftMonth(r.v.date, k)) === ym && shiftMonth(r.v.date, k) > now) s += czk(r.v.amt, r.v.cur); return s; }); b += inc - spend * (i ? 1 : left); return { ym, v: b, inc }; });
+    const before = next.find(n => n.inc > 0), i = before ? next.indexOf(before) : -1, stop = i > 0 ? next[i - 1] : next.at(-1)!, who = i > 0 ? incomes.find(r => monthOf(r.v.date) <= before!.ym && monthOf(shiftMonth(r.v.date, r.v.months - 1)) >= before!.ym) : undefined;
+    const span = i > 0 ? next.slice(0, i) : next, zero = span.find(n => n.v < 0), under = next.find(n => n.v < cushion);
+    const day1 = `1 ${monthName(addMonths(stop.ym, 1))}`;
+    return { past, next, head: stop.v, broke: zero ? monthName(zero.ym) : '', sub: zero ? `in ${monthName(zero.ym)}${who ? `, before ${who.v.name}` : ''}` : `left in the bank on ${day1}${who ? `, before ${who.v.name}` : ''}`,
+      warn: !cushion ? '' : under ? `Goes under your cushion in ${monthName(under.ym)}` : 'Stays above your cushion' };
+  };
+
+  // ---- to-do list
+  const imports = banks.map(b => b.v.lastImport ?? '').sort(), lastImport = imports[0] || '', age = lastImport ? daysBetween(lastImport, now) : null;
+  const dataTo = banks.map(b => b.v.dataTo ?? '').filter(Boolean).sort().at(-1) ?? '';
+  const wantDoc = txs.find(t => !t.docs.length && !t.noDoc && t.spend >= 1000 && daysBetween(t.date, now) <= 30 && ['Shopping', 'Clothes', 'Home', 'School', 'Travel', 'Other', 'Fun'].includes(t.cat));
+  const oldInvest = invests.filter(i => daysBetween([...i.v.values].sort((a, b) => a.date < b.date ? 1 : -1)[0]?.date ?? now, now) > 90)[0];
+
+  return { now, settings, rate, czk, ratesNow, rateDate, accounts, banks, brokers, docs, rules, txs, firstTx, start, sources, netAt, groupAt, net, hasMoney, series, changes, month, uncategorised, subs, subMonth, subYear, holds, investNow, gain, gainKnown, snapDate,
+    invests, things, incomes, bankNow, cushion, typical, spendPlan, forecast, goals: all(recs, 'goal'), todo: { age, lastImport, dataTo, wantDoc, oldInvest } };
+}
+export type Money = ReturnType<typeof compute>;
+
+/** Money moved between the person's own accounts is neither income nor spending. */
+function findOwn(raw: { id: string; v: Tx }[], banks: { id: string; v: Account }[]): Set<string> {
+  const own = new Set<string>();
+  for (const t of raw) if (t.v.partner && banks.some(b => b.id !== t.v.acc && sameAccount(b.v.number, t.v.partner))) own.add(t.id);
+  // The other side of a transfer: the same amount, opposite sign, another own account, within three days.
+  const plus = raw.filter(t => t.v.amt > 0 && t.v.acc && !t.v.cat), used = new Set<string>();
+  for (const m of raw) { if (m.v.amt >= 0 || !m.v.acc || m.v.cat) continue;
+    const known = banks.find(b => b.id === m.v.acc)?.v.number;
+    const p = plus.filter(p => !used.has(p.id) && p.v.acc !== m.v.acc && p.v.cur === m.v.cur && Math.abs(p.v.amt + m.v.amt) < 0.005 && Math.abs(daysBetween(m.v.date, p.v.date)) <= 3
+      && (!m.v.partner || own.has(m.id) || !banks.find(b => b.id === p.v.acc)?.v.number) && (!p.v.partner || own.has(p.id) || !known))
+      .sort((a, b) => Math.abs(daysBetween(m.v.date, a.v.date)) - Math.abs(daysBetween(m.v.date, b.v.date)))[0];
+    if (p) { used.add(p.id); own.add(p.id); own.add(m.id); } }
+  return own;
+}
+export type { Snap };

@@ -1,0 +1,28 @@
+# Working on Aranea
+
+Preact 11, TypeScript, Vite. No server. English text, Czech crowns as the main currency.
+
+## Rules
+- This repository is public. Only code and made-up numbers, never real data, keys, repository tokens or exports.
+- The app is read-only towards banks and brokers: no payments, orders or account edits.
+- Trading 212 keys live only as secrets of the private data repository. The app never sees them.
+- Claude may read `summary.json` in the data repository and never writes there.
+- Amount fields accept `40kc`, `15eur`, `55$`, `21bht`, `120+45`. Show symbols, not codes.
+- Own transfers between accounts never count as spending or income.
+
+## Where things are
+- `src/core/`: pure logic, no browser. `compute.ts` turns records into every number shown; `george.ts` reads bank exports; `money.ts` reads and prints amounts; `summary.ts` is exactly what Claude may see.
+- `src/store/`: `app.ts` (state and actions), `crypto.ts`, `sync.ts`, `github.ts`, `db.ts`.
+- `src/ui/`: `screens.tsx`, `forms.tsx` (panels), `settings.tsx`, `start.tsx`, `graph.tsx`, `nav.ts`, `style.css` (Silk colours are the variables at the top).
+- `data-repo/`: what the private repository starts with, including the daily job. After changing it, copy it there by hand.
+
+## How data works
+- One record is `{id, t, u, by, del?, v}`. The newest `u` wins. Store what the person typed or imported and derive the rest in `compute()`.
+- Synced files are age-encrypted, and signed with Ed25519 together with their path. The daily job has its own signing key that may only write `snap` and `rate` records.
+- Changing the record or file format needs a migration: devices already hold data.
+
+## Traps
+- Preact 11 doesn't add `px` to numbers in `style`. Write `h + 'px'`.
+- The page has a strict content policy in `index.html`. A new outside address has to be added there.
+- Every GitHub Pages site of one account shares the same browser storage, so don't publish other people's code from this account.
+- After UI changes run `npm run build`, `flow.mjs` and look at the pictures from `shots.mjs`.

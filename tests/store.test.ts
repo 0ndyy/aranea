@@ -1,0 +1,78 @@
+import 'fake-indexeddb/auto';
+import { createHash } from 'node:crypto';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import * as C from '../src/store/crypto.ts';
+import type { Rec } from '../src/core/model.ts';
+// @ts-ignore plain JS
+import { collect, lock as jobLock } from '../data-repo/job/daily.mjs';
+
+/** A pretend GitHub repository. */
+class Repo { files = new Map<string, Uint8Array>(); private = true; fail = 0; writes = 0; empty = true;
+  sha = (b: Uint8Array) => createHash('sha1').update(b).digest('hex');
+  fetch = async (url: any, init: any = {}): Promise<Response> => {
+    const u = new URL(String(url)), json = (x: unknown, s = 200) => new Response(JSON.stringify(x), { status: s });
+    if (u.host !== 'api.github.com') return json({}, 500); if (this.fail) return json({}, this.fail);
+    const p = decodeURIComponent(u.pathname).replace('/repos/me/data', '');
+    if (p === '') return json({ private: this.private, default_branch: 'main', permissions: { push: true } });
+    if (p === '/git/trees/HEAD') return this.files.size ? json({ tree: [...this.files].map(([path, b]) => ({ path, type: 'blob', sha: this.sha(b) })) }) : json({}, 409);
+    if (p.startsWith('/git/blobs/')) { const f = [...this.files.values()].find(b => this.sha(b) === p.slice(11)); return f ? new Response(f as Uint8Array<ArrayBuffer>) : json({}, 404); }
+    if (p.startsWith('/contents/') && init.method === 'PUT') { const b = JSON.parse(init.body), k = p.slice(10), old = this.files.get(k); if (old && b.sha !== this.sha(old)) return json({}, 409); this.files.set(k, C.unb64(b.content)); this.writes++; return json({}, 201); }
+    return json({}, 404); };
+}
+let repo: Repo; const remote = { repo: 'me/data', token: 't' };
+const device = async () => { vi.resetModules(); const { IDBFactory } = await import('fake-indexeddb'); (globalThis as any).indexedDB = new IDBFactory(); const d = await import('../src/store/app.ts'); used.push(d); return d; };
+const used: { disconnect: () => Promise<void> }[] = []; afterEach(async () => { for (const d of used.splice(0)) await d.disconnect(); });
+beforeEach(() => { repo = new Repo(); vi.stubGlobal('fetch', repo.fetch); vi.stubGlobal('location', { search: '', protocol: 'https:', hostname: 'x', reload() {} }); });
+const thing = (id: string, name: string, amt = 1) => ({ t: 'thing' as const, id, v: { name, cur: 'CZK', amt, date: '2027-01-01' } });
+const PASS = 'one two three four five six';
+
+describe('locking', () => {
+  it('passphrases and codes look right', () => { expect(C.newPassphrase().split(' ').length).toBe(6); expect(C.newRecovery()).toMatch(/^([A-Z0-9]{5}-){5}[A-Z0-9]{5}$/); expect(C.newPassphrase()).not.toBe(C.newPassphrase()); });
+  it('a wrong passphrase does not open it', async () => { const s = await C.newSecrets(), w = await C.wrap(s, 'a', 10); await expect(C.unwrap(w, 'b')).rejects.toThrow(); expect((await C.unwrap(w, 'a')).identity).toBe(s.identity); });
+});
+describe('two devices', () => {
+  it('syncs both ways, unlocks again, keeps files unreadable, and handles offline edits', async () => {
+    const a = await device(); await a.boot(); expect(a.phase.value).toBe('welcome'); const code = C.newRecovery(); await a.create(PASS, code);
+    await a.save([thing('thing:1', 'Laptop secret-word')]); await a.connect(remote); expect(a.syncing.value.error).toBe('');
+    for (const [k, f] of repo.files) expect(C.toText(f), k).not.toContain('secret-word');
+    const dbA = indexedDB;
+    const b = await device(); await b.boot(); await expect(b.join(remote, 'wrong words')).rejects.toThrow("doesn't fit"); await b.join(remote, code.toLowerCase()); await b.syncNow();
+    expect(b.recs.value.get('thing:1')!.v).toMatchObject({ name: 'Laptop secret-word' });
+    await b.save([thing('thing:1', 'Laptop B', 5), thing('thing:2', 'Bike')]); await a.save([thing('thing:3', 'Camera')]);
+    await b.syncNow(); await a.syncNow(); await b.syncNow();
+    expect([...a.recs.value.keys()].sort()).toEqual([...b.recs.value.keys()].sort()); expect(a.recs.value.get('thing:1')!.v).toMatchObject({ name: 'Laptop B' });
+    await a.remove(['thing:2']); await a.syncNow(); await b.syncNow(); expect(b.money.value.things.map(t => t.id)).not.toContain('thing:2');
+    repo.fail = 401; await a.save([thing('thing:4', 'Desk')]); await a.syncNow(); expect(a.syncing.value.error).toContain('token'); repo.fail = 0; await a.syncNow(); await b.syncNow(); expect(b.recs.value.has('thing:4')).toBe(true);
+    // lock and open again from what is stored on the device
+    (globalThis as any).indexedDB = dbA; a.lock(); await new Promise(r => setTimeout(r, 20)); expect(a.recs.value.size).toBe(0); await expect(a.unlock('nope')).rejects.toThrow(); await a.unlock('  One two THREE four five six '); expect(a.recs.value.has('thing:4')).toBe(true);
+    // a passphrase changed on one device reaches the other
+    await a.changePass('new pass words here'); await a.syncNow(); await b.syncNow(); b.lock(); await new Promise(r => setTimeout(r, 20)); await b.unlock('new pass words here'); expect(b.phase.value).toBe('open');
+  }, 60000);
+  it('ignores altered, moved and forged files', async () => {
+    const a = await device(); await a.boot(); await a.create(PASS, C.newRecovery()); await a.save([thing('thing:1', 'Real')]); await a.connect(remote);
+    const [k, f] = [...repo.files].find(([k]) => k.startsWith('ops/'))!; repo.files.set('ops/9-evil-x.json', f); const j = JSON.parse(C.toText(f)); j.data = j.data.slice(0, -8) + 'AAAAAAA='; repo.files.set('ops/8-evil-y.json', C.utf8(JSON.stringify(j))); void k;
+    const { recipient } = JSON.parse(C.toText(repo.files.get('keys/public.json')!)); const evil = await C.newSignKey(); const bad: Rec = { id: 'thing:9', t: 'thing', u: 9e15, by: 'x', v: { name: 'Fake', cur: 'CZK', amt: 1, date: '2027-01-01' } };
+    repo.files.set('daily/2027-01-01.json', C.utf8(await jobLock('daily/2027-01-01.json', [bad], recipient, evil.sign)));
+    await a.syncNow(); expect(a.syncing.value.bad).toBe(3); expect(a.recs.value.has('thing:9')).toBe(false);
+  }, 60000);
+  it('refuses a public repository and a repository of another setup', async () => {
+    const a = await device(); await a.boot(); await a.create(PASS, C.newRecovery()); repo.private = false; await expect(a.connect(remote)).rejects.toThrow('public'); repo.private = true; await a.connect(remote);
+    const b = await device(); await b.boot(); await b.create(PASS, C.newRecovery()); await expect(b.connect(remote)).rejects.toThrow('another');
+  }, 60000);
+  it('shares the summary only when switched on, and takes it back', async () => {
+    const a = await device(); await a.boot(); await a.create(PASS, C.newRecovery()); await a.connect(remote); expect(repo.files.has('summary.json')).toBe(false);
+    await a.patch('settings', 'settings', { claude: true }); await a.syncNow(); expect(JSON.parse(C.toText(repo.files.get('summary.json')!)).netWorth).toBeTruthy(); const w = repo.writes; await a.syncNow(); expect(repo.writes).toBe(w);
+    await a.patch('settings', 'settings', { claude: false }); await a.syncNow(); expect(C.toText(repo.files.get('summary.json')!)).toBe('{"off":true}');
+  }, 60000);
+});
+describe('daily job', () => {
+  const answers: Record<string, unknown> = { '/api/v0/equity/account/summary': { currency: 'EUR', cash: { availableToTrade: 10, inPies: 5, reservedForOrders: 0 }, totalValue: 115 }, '/api/v0/equity/positions': [{ quantity: 2, currentPrice: 9, instrument: { ticker: 'VWCEd_EQ', name: 'Vanguard', currency: 'EUR' }, walletImpact: { currency: 'EUR', currentValue: 100, totalCost: 80 } }], '/v1/latest': { date: '2027-01-04', rates: { EUR: 0.04 } } };
+  it('reads Trading 212, and the app accepts it but only for investments and rates', async () => {
+    const calls: string[] = []; const f: any = async (u: string, i: any) => { calls.push((i.method ?? 'GET')); return new Response(JSON.stringify(answers[new URL(u).pathname])); }; f.quick = true;
+    const { date, recs } = await collect({ key: 'k', secret: 's', now: new Date('2027-01-04T21:30:00Z'), f }); expect(date).toBe('2027-01-04'); expect(recs[0].v).toMatchObject({ total: 115, cur: 'EUR' }); expect(recs[1].v.rates.EUR).toBe(25); expect(new Set(calls)).toEqual(new Set(['GET']));
+    const a = await device(); await a.boot(); await a.create(PASS, C.newRecovery()); await a.connect(remote); const { recipient } = JSON.parse(C.toText(repo.files.get('keys/public.json')!)), path = `daily/${date}.json`;
+    repo.files.set(path, C.utf8(await jobLock(path, [...recs, { id: 'thing:7', t: 'thing', u: 1, by: 'job', v: {} }], recipient, a.jobKeys.value!.sign))); await a.syncNow(); expect(a.syncing.value).toMatchObject({ error: '', bad: 0 });
+    expect(a.recs.value.has('snap:t212:2027-01-04')).toBe(true); expect(a.recs.value.has('thing:7')).toBe(false);
+  }, 60000);
+  it('explains a refused key without printing it', async () => { const f: any = async () => new Response('', { status: 401 }); f.quick = true; await expect(collect({ key: 'SECRETKEY', secret: 's', f })).rejects.toThrow(/^(?!.*SECRETKEY).*did not accept/); });
+});

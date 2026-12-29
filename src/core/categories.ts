@@ -1,0 +1,32 @@
+export const SPEND = ['Food', 'Home', 'Transport', 'Clothes', 'Fun', 'Travel', 'Health', 'School', 'Shopping', 'Subscriptions', 'Fees', 'Other'] as const;
+export const OWN = 'Own transfer', INVEST = 'To investments', INCOME = 'Income', NONE = 'No category';
+export const PICKS = [...SPEND, OWN, INVEST];
+export const plain = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+const GENERIC = new Set(['karta', 'card', 'payment', 'prevod', 'uhrada', 'inkaso', 'vyber', 'bankomat', 'atm', 'transfer']);
+/** The part of a payment's name that stays the same each time: "ALBERT 0512 PRAHA 6" and "Albert 0377 Brno" share "albert". */
+export const merchantKey = (name: string) => {
+  const w = plain(name).replace(/\b(s\.?r\.?o\.?|a\.?s\.?|platba|kartou|nakup|dekujeme|cz|praha|brno|ostrava|plzen|olomouc|liberec|gmbh|inc|ltd|com|www|paypal|sumup|gopay|zettle)\b/g, ' ').replace(/[^a-z\s]/g, ' ').split(/\s+/).filter(x => x.length > 2);
+  if (w.length && w.every(x => GENERIC.has(x))) return plain(name).replace(/\s+/g, ' ').trim();
+  return w.length ? w.slice(0, 2).join(' ') : plain(name).replace(/\s+/g, ' ').trim();
+};
+const GUESS: [string, RegExp][] = [
+  [INVEST, /trading ?212|conseq|degiro|xtb|interactive brokers|portu|patria/],
+  ['Food', /albert|billa|lidl|kaufland|tesco|penny|globus|\bdm\b.*potrav|potravin|zabka|rohlik|kosik|coop|makro|restaura|bistro|kavarna|cafe|coffee|pekar|bageter|mcdonald|kfc|burger|pizza|wolt|foodora|bolt ?food|dameja|menza|kantyn|jidel|cukrarn|hospod|sushi|kebab|starbucks|costa/],
+  ['Transport', /ceske drahy|\bcd\b|regiojet|student agency|leo ?express|flixbus|dpp|dpmb|pid ?litac|litack|jizden|bolt|uber|liftago|benzin|shell|\bomv\b|orlen|\bmol\b|parkov|nextbike|rekola|idos|arriva/],
+  ['Subscriptions', /spotify|netflix|youtube|google one|icloud|apple\.com|disney|hbo|\bmax\b|openai|anthropic|claude|patreon|github|adobe|microsoft|vodafone|t-?mobile|\bo2\b|kaktus|dropbox|notion|playstation plus|xbox/],
+  ['Clothes', /zara|h ?& ?m|\bhm\b|c ?& ?a|reserved|zalando|about ?you|decathlon|sportisimo|footshop|nike|adidas|vinted|deichmann|bata|ccc|primark|new yorker|pull ?& ?bear|bershka/],
+  ['Health', /lekarn|pilulka|dr\.? ?max|benu|doktor|zubar|nemocnic|optik|dermatolog|fitness|fitko|gym|posilovn|multisport|rossmann|\bdm\b drogerie|teta/],
+  ['Fun', /cinema|kino|steam|playstation|nintendo|epic games|ticketmaster|goout|ticketportal|divadlo|koncert|muzeum|zoo|bowling|club|bar\b/],
+  ['Travel', /booking|airbnb|hotel|hostel|ryanair|wizz|kiwi|easyjet|letist|smartwings|ceske aerolinie|agoda/],
+  ['School', /univerzit|\bcvut\b|\bvse\b|\bmuni\b|\buk\b|kolej|skripta|knihkupec|luxor|dobrovsky|megaknihy|skoln/],
+  ['Home', /najem|ikea|jysk|obi\b|hornbach|bauhaus|\bcez\b|\bpre\b|innogy|e\.?on|plyn|elektrin|voda|internet|pojist/],
+  ['Shopping', /alza|czc|datart|mall\.|amazon|aliexpress|temu|allegro|ebay|electro ?world|action|pepco|tedi|flying tiger/],
+  ['Fees', /poplat|uroky z|dan z urok|\bfee\b/],
+  [INCOME, /\burok|pripsane uroky|interest|vyplat|mzda|stipend|payroll|salary/],
+];
+/** A first guess from the name. The person's own choices (rules) always win over it. */
+export function guess(text: string, amt: number): string | undefined {
+  const t = plain(text);
+  for (const [cat, re] of GUESS) if (re.test(t) && (cat !== INCOME || amt > 0)) return cat;
+  return amt > 0 ? INCOME : undefined;
+}
