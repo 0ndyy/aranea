@@ -46,19 +46,20 @@ export async function unlockBytes(data: Uint8Array, key: Uint8Array) { return ne
 export const toText = (u: Uint8Array) => dec.decode(u);
 
 // ---- fingerprint, face or Windows Hello: the device's own passkey gives a key that unlocks a copy of Secrets
+// It has to be a passkey the phone keeps by itself (residentKey): Android gives keys only with those.
 const SALT = utf8('aranea unlock v1');
 const prfKey = async (out: BufferSource) => new Uint8Array(await crypto.subtle.digest('SHA-256', out));
 export const canPasskey = async () => location.protocol === 'https:' || location.hostname === 'localhost' ? !!(await window.PublicKeyCredential?.isUserVerifyingPlatformAuthenticatorAvailable?.()) : false;
 const prfOf = (c: Credential | null) => (c as PublicKeyCredential | null)?.getClientExtensionResults() as { prf?: { enabled?: boolean; results?: { first?: BufferSource } } } | undefined;
 export async function passkeyWrap(s: Secrets): Promise<{ id: string; data: string }> {
   const c = await navigator.credentials.create({ publicKey: { challenge: crypto.getRandomValues(new Uint8Array(32)), rp: { name: 'Aranea' }, user: { id: crypto.getRandomValues(new Uint8Array(16)), name: 'Aranea', displayName: 'Aranea' }, pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }],
-    authenticatorSelection: { authenticatorAttachment: 'platform', residentKey: 'preferred', userVerification: 'required' }, extensions: { prf: { eval: { first: SALT } } } as AuthenticationExtensionsClientInputs } }) as PublicKeyCredential;
-  if (!prfOf(c)?.prf?.enabled && !prfOf(c)?.prf?.results?.first) throw new Error("This device's unlock can't protect the app. Use the passphrase.");
+    authenticatorSelection: { authenticatorAttachment: 'platform', residentKey: 'required', requireResidentKey: true, userVerification: 'required' }, extensions: { prf: { eval: { first: SALT } } } as AuthenticationExtensionsClientInputs } }) as PublicKeyCredential;
+  // Phones often say nothing about the key while the passkey is made and hand it over only at the next touch, so it's always asked for before giving up.
   const id = b64(new Uint8Array(c.rawId)), first = prfOf(c)?.prf?.results?.first ?? await passkeySecret(id);
   return { id, data: b64(await lockBytes(utf8(JSON.stringify(s)), await prfKey(first))) };
 }
 async function passkeySecret(id: string): Promise<BufferSource> {
   const c = await navigator.credentials.get({ publicKey: { challenge: crypto.getRandomValues(new Uint8Array(32)), allowCredentials: [{ type: 'public-key', id: unb64(id) }], userVerification: 'required', extensions: { prf: { eval: { first: SALT } } } as AuthenticationExtensionsClientInputs } });
-  const r = prfOf(c)?.prf?.results?.first; if (!r) throw new Error('The device gave no key. Use the passphrase.'); return r;
+  const r = prfOf(c)?.prf?.results?.first; if (!r) throw new Error("This phone saved a passkey but gave no key with it, so it can't unlock the app. On Android, set Google Password Manager as the place for passkeys (Settings, Passwords, passkeys and accounts), then try again. The passphrase always works."); return r;
 }
 export async function passkeyUnwrap(p: { id: string; data: string }): Promise<Secrets> { return JSON.parse(toText(await unlockBytes(unb64(p.data), await prfKey(await passkeySecret(p.id))))); }

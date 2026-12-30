@@ -115,7 +115,7 @@ export const KINDS = ['Main account', 'Savings account', 'Building savings'] as 
 /** A first guess at what to call a new account, from the file's name and what's in it. The person can change it. */
 export function accountName(g: Group): string {
   const n = plain(`${g.file} ${g.ownName}`), rows = g.files.flat(), has = (re: RegExp) => rows.filter(r => re.test(plain(`${r.name} ${r.note} ${r.hint ?? ''}`))).length;
-  if (/staveb/.test(n) || has(/statni podpor|stavebni spor/)) return KINDS[2]; if (/spori|savings/.test(n)) return KINDS[1]; if (/bezn|osobni/.test(n) || plain(g.ownName) === 'ucet') return KINDS[0];
+  if (/penz|\bdps\b/.test(n)) return 'Pension savings'; if (/staveb/.test(n) || has(/statni podpor|stavebni spor/)) return KINDS[2]; if (/spori|savings/.test(n)) return KINDS[1]; if (/bezn|osobni/.test(n) || plain(g.ownName) === 'ucet') return KINDS[0];
   return has(/\bkart(a|ou|y)\b|\bcard\b/) > 1 || rows.length > 40 ? KINDS[0] : has(/\burok/) ? KINDS[1] : '';
 }
 /** What stays the same in a file's name from one export to the next. */

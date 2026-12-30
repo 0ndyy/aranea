@@ -1,7 +1,7 @@
 // Sync: each save becomes its own locked and signed file. A device reads files it hasn't seen and keeps the newest version of each record.
 //   keys/pass.age, keys/recovery.age, keys/public.json   how a new device gets in
 //   ops/<time>-<device>-<random>.json                    changes made in the app
-//   daily/<date>.json                                    written by the daily job; may only hold investments and rates
+//   daily/<date>.json                                    written by the daily job; may only hold investments, their past and rates
 //   files/<id>                                           documents
 //   summary.json                                         only if Claude's access is switched on
 import type { Rec, Recs } from '../core/model.ts';
@@ -17,7 +17,7 @@ export const publicOk = (p: PublicKeys, s: Secrets) => p.recipient === s.recipie
 export async function keyFile(path: string, locked: string, sign: string) { return utf8(JSON.stringify({ by: 'app', sig: await signature(path, utf8(locked), sign), data: locked } satisfies Pack)); }
 export const readKeyFile = (raw: Uint8Array): Pack => JSON.parse(toText(raw));
 export const keyFileOk = (path: string, p: Pack, s: Secrets) => verified(path, utf8(p.data), p.sig, s.verify);
-const JOB_MAY = new Set(['snap', 'rate']);
+const JOB_MAY = new Set(['snap', 'rate', 'act', 'past']);
 const SQUASH_AT = 150;
 
 export async function pack(path: string, recs: Rec[], s: Pick<Secrets, 'recipient' | 'sign'>, by: Pack['by'] = 'app'): Promise<Uint8Array> { const data = await seal(JSON.stringify({ v: 1, recs }), s.recipient); return utf8(JSON.stringify({ by, sig: await signature(path, data, s.sign), data: b64(data) } satisfies Pack)); }

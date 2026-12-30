@@ -1,7 +1,10 @@
-export const SPEND = ['Food', 'Home', 'Transport', 'Clothes', 'Fun', 'Travel', 'Health', 'School', 'Shopping', 'Subscriptions', 'Friends', 'Fees', 'Other'] as const;
-export const OWN = 'Own transfer', INVEST = 'To investments', PENSION = 'Pension savings', INCOME = 'Income', FRIENDS = 'Friends', NONE = 'No category';
+export const SPEND = ['Food', 'Home', 'Transport', 'Clothes', 'Fun', 'Travel', 'Health', 'Education', 'Shopping', 'Subscriptions', 'Friends and family', 'Gifts', 'Cash from ATM', 'Fees', 'Other'] as const;
+export const OWN = 'Own transfer', INVEST = 'Investments', PENSION = 'Pension savings', INCOME = 'Income', FRIENDS = 'Friends and family', GIFTS = 'Gifts', ATM = 'Cash from ATM', NONE = 'No category';
+/** Categories that were called something else before. Saved payments and rules keep the old name, so it's translated when they're read. */
+const OLD: Record<string, string> = { Friends: FRIENDS, School: 'Education', 'To investments': INVEST };
+export const nowCalled = (cat: string) => OLD[cat] ?? cat;
 /** Chart colours, kept calm. Seven that people with colour blindness can tell apart side by side in this order, greys for the rest. */
-export const COLORS: Record<string, string> = { Shopping: '#CA7D64', Travel: '#9A88D1', Transport: '#3EA892', Home: '#B99343', Fun: '#BC7399', Food: '#639CD6', Friends: '#739E51', Subscriptions: '#C9CFD8', Clothes: '#9BA3AF', Health: '#C9CFD8', School: '#9BA3AF', Fees: '#747C89', Other: '#747C89', [NONE]: '#747C89', [INCOME]: '#7FC4A3', [INVEST]: '#5BB0A0', [PENSION]: '#9A88D1', [OWN]: '#7A828E' };
+export const COLORS: Record<string, string> = { Shopping: '#CA7D64', Travel: '#9A88D1', Transport: '#3EA892', Home: '#B99343', Fun: '#BC7399', Food: '#639CD6', [FRIENDS]: '#739E51', [GIFTS]: '#C9CFD8', [ATM]: '#9BA3AF', Subscriptions: '#C9CFD8', Clothes: '#9BA3AF', Health: '#C9CFD8', Education: '#9BA3AF', Fees: '#747C89', Other: '#747C89', [NONE]: '#747C89', [INCOME]: '#7FC4A3', [INVEST]: '#5BB0A0', [PENSION]: '#9A88D1', [OWN]: '#7A828E' };
 export const colorOf = (cat: string) => COLORS[cat] ?? '#747C89';
 export const PICKS = [...SPEND, OWN, INVEST, PENSION];
 export const plain = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
@@ -13,6 +16,7 @@ export const merchantKey = (name: string) => {
   return w.length ? w.slice(0, 2).join(' ') : plain(name).replace(/\s+/g, ' ').trim();
 };
 const GUESS: [string, RegExp][] = [
+  [ATM, /vyber (hotovosti|z bankomatu|z atm)|bankomat|\batm\b|cash withdrawal/],
   [PENSION, /penzijn|sporiteln\w*\W+penz|\bdps\b|duchodov\w* (sporen|spolecn)/],
   [INVEST, /trading ?212|conseq|degiro|xtb|interactive brokers|portu|patria/],
   ['Food', /albert|billa|lidl|kaufland|tesco|penny|globus|\bdm\b.*potrav|potravin|zabka|rohlik|kosik|coop|makro|restaura|bistro|kavarna|cafe|coffee|pekar|bageter|mcdonald|kfc|burger|pizza|wolt|foodora|bolt ?food|dameja|menza|kantyn|jidel|cukrarn|hospod|sushi|kebab|starbucks|costa/],
@@ -22,7 +26,8 @@ const GUESS: [string, RegExp][] = [
   ['Health', /lekarn|pilulka|dr\.? ?max|benu|doktor|zubar|nemocnic|optik|dermatolog|fitness|fitko|gym|posilovn|multisport|rossmann|\bdm\b drogerie|teta/],
   ['Fun', /cinema|kino|steam|playstation|nintendo|epic games|ticketmaster|goout|ticketportal|divadlo|koncert|muzeum|zoo|bowling|club|bar\b/],
   ['Travel', /booking|airbnb|hotel|hostel|ryanair|wizz|kiwi|easyjet|letist|smartwings|ceske aerolinie|agoda/],
-  ['School', /univerzit|\bcvut\b|\bvse\b|\bmuni\b|\buk\b|kolej|skripta|knihkupec|luxor|dobrovsky|megaknihy|skoln/],
+  ['Education', /univerzit|\bcvut\b|\bvse\b|\bmuni\b|\buk\b|kolej|skripta|knihkupec|luxor|dobrovsky|megaknihy|skoln|udemy|coursera|duolingo|kurz\b/],
+  [GIFTS, /\bdar(ek|ky|ku|kov\w*)?\b|kvetin|\bgift/],
   ['Home', /najem|ikea|jysk|obi\b|hornbach|bauhaus|\bcez\b|\bpre\b|innogy|e\.?on|plyn|elektrin|voda|internet|pojist/],
   ['Shopping', /alza|czc|datart|mall\.|amazon|aliexpress|temu|allegro|ebay|electro ?world|action|pepco|tedi|flying tiger/],
   ['Fees', /poplat|uroky z|dan z urok|\bfee\b/],
@@ -36,12 +41,13 @@ export function guess(text: string, amt: number, sure = false): string | undefin
 }
 
 const BANK: [string, RegExp][] = [
+  [ATM, /vyber (hotovosti|z bankomatu)|bankomat/], [GIFTS, /\bdar(ek|ky|y)?\b/],
   [PENSION, /penzijn|duchodov\w* spor/],
   [OWN, /mezi (vlastnimi|svymi|mymi|vasimi) ucty|vlastni prevod/], ['Food', /potravin|supermarket|restaurac|jidlo|kavarn|obcerstv/], ['Subscriptions', /predplat|telefon|mobilni tarif|streaming/], ['Home', /bydlen|domacnost|najem|energie|zahrad|nabytek/], ['Transport', /doprav|\bauto(?!mat)|pohonn|benzin|jizdn/], ['Clothes', /oblec|obuv|\bmoda/],
-  ['Health', /zdrav|lekar|drogeri|kosmet|krasa|\bsport/], ['School', /vzdelav|skol|\bkniz|\bknih/], ['Travel', /cestov|dovolen|ubytov/], ['Fun', /zabav|kultur|volny cas|hobby|konic/], ['Shopping', /nakup|elektro/], ['Fees', /poplat/],
+  ['Health', /zdrav|lekar|drogeri|kosmet|krasa|\bsport/], ['Education', /vzdelav|skol|\bkniz|\bknih/], ['Travel', /cestov|dovolen|ubytov/], ['Fun', /zabav|kultur|volny cas|hobby|konic/], ['Shopping', /nakup|elektro/], ['Fees', /poplat/],
 ];
-/** George's "category | type of payment", used only when the name says nothing. The type is trusted only for own transfers and fees: "Nákup kartou" says nothing about what was bought. */
-export const fromBank = (hint: string) => { const [cat, type = ''] = plain(hint).split('|'); return BANK.find(([n, re]) => re.test(cat) || ((n === OWN || n === 'Fees') && re.test(type)))?.[0]; };
+/** George's "category | type of payment", used only when the name says nothing. The type is trusted only for own transfers, cash and fees: "Nákup kartou" says nothing about what was bought. */
+export const fromBank = (hint: string) => { const [cat, type = ''] = plain(hint).split('|'); return BANK.find(([n, re]) => re.test(cat) || ((n === OWN || n === ATM || n === 'Fees') && re.test(type)))?.[0]; };
 
 const FIRM = /\b(s\.? ?r\.? ?o|a\.? ?s|spol|z\.? ?s|v\.? ?o\.? ?s|gmbh|ltd|inc|nadac\w*|urad\w*|fond\w*|obec|mest\w*|klub\w*|skol\w*|univerzit\w*|fakult\w*|kolej\w*|bank\w*|pojist\w*|sporiteln\w*|druzstv\w*|spolecn\w*|sdruzen\w*|ministerstv\w*|financn\w*|sprav\w*|ucet|uctu|platb\w*|uhrad\w*|najem\w*|energi\w*|servis\w*|shop|store|cz|group|praha|brno)\b/;
 export const nameKey = (name: string) => plain(name).split(/[\s,]+/).filter(Boolean).sort().join(' ');

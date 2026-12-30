@@ -1,7 +1,7 @@
 import type { ComponentChildren } from 'preact';
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import NumberFlow from 'number-flow';
-import { colorOf, INCOME, INVEST, NONE, OWN, PENSION } from '../core/categories.ts';
+import { ATM, colorOf, FRIENDS, GIFTS, INCOME, INVEST, NONE, OWN, PENSION } from '../core/categories.ts';
 import { CURRENCIES, fmt, MINUS, parseAmount } from '../core/money.ts';
 import { money } from '../store/app.ts';
 import { hidden } from './hide.ts';
@@ -12,7 +12,7 @@ const IC = { eye: 'M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12zM1
 export type IconName = keyof typeof IC;
 export const Icon = ({ n, z = 20 }: { n: IconName; z?: number }) => <svg aria-hidden="true" width={z} height={z} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d={IC[n]} /></svg>;
 const CI: Record<string, string> = { Food: 'M5 3v6a3 3 0 0 0 6 0V3M8 3v18M18 21V3c-2.5 1.5-3.5 4.5-3.5 8v3H18', Shopping: 'M5 8h14l1 13H4zM9 8V7a3 3 0 0 1 6 0v1', Travel: 'M4 8h16v12H4zM9 8V5h6v3M9 8v12M15 8v12', Transport: 'M6 4h12v13H6zM6 11h12M9 17l-2 3M15 17l2 3M9.5 14h.01M14.5 14h.01', Home: IC.home,
-  Fun: 'M3 7h18v3.5a1.5 1.5 0 0 0 0 3V17H3v-3.5a1.5 1.5 0 0 0 0-3zM14 7v2M14 11v2M14 15v2', Friends: 'M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM2.5 20c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6M16 4.5a3.5 3.5 0 0 1 0 6.2M18 14.6c2.2.8 3.5 2.8 3.5 5.4', Subscriptions: 'M4 11a8 8 0 0 1 14-4.5L20 9M20 4v5h-5M20 13a8 8 0 0 1-14 4.5L4 15M4 20v-5h5', Clothes: 'M8 4L3 7.5 5.5 11 7 10v10h10V10l1.5 1L21 7.5 16 4a4 4 0 0 1-8 0z', Health: 'M9 4h6v5h5v6h-5v5H9v-5H4V9h5z', School: 'M12 6c-2-1.5-5-2-8-2v14c3 0 6 .5 8 2 2-1.5 5-2 8-2V4c-3 0-6 .5-8 2zM12 6v14', Fees: 'M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6', Other: 'M5 12h.01M12 12h.01M19 12h.01',
+  Fun: 'M3 7h18v3.5a1.5 1.5 0 0 0 0 3V17H3v-3.5a1.5 1.5 0 0 0 0-3zM14 7v2M14 11v2M14 15v2', [FRIENDS]: 'M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM2.5 20c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6M16 4.5a3.5 3.5 0 0 1 0 6.2M18 14.6c2.2.8 3.5 2.8 3.5 5.4', Subscriptions: 'M4 11a8 8 0 0 1 14-4.5L20 9M20 4v5h-5M20 13a8 8 0 0 1-14 4.5L4 15M4 20v-5h5', Clothes: 'M8 4L3 7.5 5.5 11 7 10v10h10V10l1.5 1L21 7.5 16 4a4 4 0 0 1-8 0z', Health: 'M9 4h6v5h5v6h-5v5H9v-5H4V9h5z', [ATM]: 'M3 7h18v10H3zM12 9.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5zM6 12h.01M18 12h.01', [GIFTS]: 'M4 11h16v10H4zM3 7h18v4H3zM12 7v14M12 7c-1-3-5-4.5-5-2s3 2 5 2c2 0 5 .5 5-2s-4-1-5 2z', Education: 'M12 6c-2-1.5-5-2-8-2v14c3 0 6 .5 8 2 2-1.5 5-2 8-2V4c-3 0-6 .5-8 2zM12 6v14', Fees: 'M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6', Other: 'M5 12h.01M12 12h.01M19 12h.01',
   [OWN]: 'M4 8h15l-4-4M20 16H5l4 4', [INVEST]: 'M3 17l6-6 4 4 8-9M15 6h6v6', [PENSION]: 'M7 3h10M7 21h10M8 3c0 5 8 6 8 9s-8 4-8 9M16 3c0 5-8 6-8 9s8 4 8 9', [INCOME]: 'M12 4v11M7 10.5l5 5 5-5M4 20h16', [NONE]: 'M9 9.5a3 3 0 1 1 4.5 2.6c-1 .6-1.5 1.2-1.5 2.4M12 18h.01' };
 /** A category's sign on its own colour, the same everywhere. */
 export const CatIcon = ({ c, z = 34 }: { c: string; z?: number }) => <span class="ci" aria-hidden="true" style={{ width: z + 'px', height: z + 'px', color: colorOf(c), background: `color-mix(in srgb, ${colorOf(c)} 15%, transparent)` }}><svg width={z * 0.53} height={z * 0.53} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d={CI[c] ?? CI.Other} /></svg></span>;

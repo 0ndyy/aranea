@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useRef } from 'preact/hooks';
 import './ui/style.css';
 import { boot, endDemo, isDemo, money, phase, syncing, watch } from './store/app.ts';
 import { Icon, IconBtn, Logo, Tick, type IconName } from './ui/bits.tsx';
-import { closeSheet, entering, go, leaving, resetNav, screen, sheet, sheetOut, tab, tabOf, TABS, toast, toastOn, wide, type Screen } from './ui/nav.ts';
+import { closeSheet, entering, go, leaving, resetNav, screen, sheet, sheetDepth, sheetOut, tab, tabOf, TABS, toast, toastOn, wide, type Screen } from './ui/nav.ts';
 import { Freshness, SCREENS, TITLES } from './ui/screens.tsx';
 import { Locked, Welcome } from './ui/start.tsx';
 import { hidden, toggleHidden, watchShake } from './ui/hide.ts';
@@ -20,7 +20,7 @@ function Panel() {
   const move = (e: PointerEvent) => { const g = drag.current; if (!g) return; const t = performance.now(); if (e.clientY !== g.y) { g.v = (e.clientY - g.y) / Math.max(8, t - g.t); g.y = e.clientY; g.t = t; } const y = e.clientY - g.y0; g.at = y > 0 ? y : -24 * (1 - Math.exp(y / 80)); style(`translateY(${g.at}px)`, String(1 - Math.max(0, g.at) / g.h), true); };
   const up = (e: PointerEvent) => { const g = drag.current; if (!g) return; drag.current = null; const v = performance.now() - g.t > 50 ? 0 : g.v; style('', ''); if (e.type !== 'pointercancel' && ((v > 0.4 && g.at > 8) || (v > -0.11 && g.at > g.h * 0.4))) closeSheet(); };
   return <div class={'layer' + (sheetOut.value ? ' out' : '')} onKeyDown={e => { if (e.key === 'Escape') { e.stopPropagation(); closeSheet(); } }}><button type="button" ref={scrim} class="scrim" tabIndex={-1} aria-label="Close" onClick={closeSheet} />
-    <div ref={ref} class="sheet" role="dialog" aria-modal="true" aria-label={s.title} tabIndex={-1}><div class="grip" onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up}><h2 class="clip">{s.title}</h2><IconBtn n="x" label="Close" on={closeSheet} /></div><div class="col g12 fade" key={s.key}>{s.body()}</div></div></div>;
+    <div ref={ref} class="sheet" role="dialog" aria-modal="true" aria-label={s.title} tabIndex={-1}><div class="grip" onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up}><span class="row grow">{sheetDepth.value ? <span style="margin-left:-12px"><IconBtn n="back" label="Back to the panel before" on={() => history.back()} /></span> : null}<h2 class="clip">{s.title}</h2></span><IconBtn n="x" label="Close" on={closeSheet} /></div><div class="col g12 fade" key={s.key}>{s.body()}</div></div></div>;
 }
 function Screens() { const l = leaving.value, s = screen.value; return <main>{l ? <div class={'leave ' + l.dir} inert key={'out' + l.s} style={{ top: -l.top + 'px', height: `calc(100% + ${l.top}px)` }}><div class="scr">{SCREENS[l.s]()}</div></div> : null}<div class={'scr ' + entering.value} key={s} id="screen">{SCREENS[s]()}</div></main>; }
 const Toast = () => <div class="toast" role="status"><div class={toastOn.value ? '' : 'off'}><Tick /><span>{toast.value}</span></div></div>;

@@ -9,7 +9,9 @@ import { accountId, accountName, compareTxs, groupRows, joinTxs, KINDS as ACCOUN
 import { compute, ruleKey, type HoldRow, type SubRow, type T } from '../core/compute.ts';
 import { isDemo, money, newId, now, patch, readFile, recs, remove, save, saveFile, type Draft } from '../store/app.ts';
 import { Amount, amounts, Btn, Chips, Danger, Field, Go, Icon, Line, readAmount, Seg, Text, Tick, typed } from './bits.tsx';
-import { closeSheet, go, openSheet, say } from './nav.ts';
+import { closeSheet, deeper, go, openSheet, say } from './nav.ts';
+import { Gain, HoldFacts } from './portfolio.tsx';
+import { readTable, valuesOf, type Table } from '../core/values.ts';
 
 const done = (m: string) => { closeSheet(); say(m); };
 const Day = ({ l, v, on }: { l: string; v: string; on: (s: string) => void }) => <Field l={l}><input class="in" type="date" value={v} onInput={e => on(e.currentTarget.value)} /></Field>;
@@ -29,7 +31,7 @@ export const add = {
 function Purchase() {
   const [n, setN] = useState(''), [a, setA] = useState(''), [d, setD] = useState(now.value), [c, setC] = useState<string>(), [f, setF] = useState<File | null>(null), p = readAmount(a), cat = c ?? (n ? guess(n, -1) : undefined);
   return <><Text l="Name" v={n} on={setN} ph="What was it?" /><Amount v={a} on={setA} /><div class="col g6"><span class="t13 mut">Category</span><Chips cats items={SPEND} value={cat as any} on={setC} /></div><Day l="Date" v={d} on={setD} /><FilePick f={f} on={setF} t="Add a receipt" />
-    <p class="t13 mut">For cash and other payments that aren't in George. It counts as spending and doesn't change your bank balance.</p>
+    <p class="t13 mut">For payments that aren't in George. It counts as spending and doesn't change your bank balance. Cash you took from an ATM is already counted when you take it out.</p>
     <Go t="Save" disabled={!n.trim() || !p || p.amt <= 0 || !d} on={async () => { const id = newId('tx'); await save([{ t: 'tx', id, v: { acc: '', date: d, amt: -p!.amt, cur: p!.cur, name: n.trim(), cat: cat ?? 'Other', src: 'typed' } }, ...await docFor(f, { name: n.trim() + ' receipt', kind: 'Receipts', date: d, tx: id, amt: p!.amt, cur: p!.cur })]); done('Purchase saved'); }} /></>;
 }
 function Thing() {
@@ -66,7 +68,7 @@ function Sub() {
 function Cushion() { const m = money.value, [a, setA] = useState(m.cushion ? typed(m.cushion, 'CZK') : ''), p = readAmount(a); return <><p>The amount you never want your bank money to fall under. The forecast warns you before it does.</p><Amount v={a} on={setA} ph="50 000" /><Go t="Save" disabled={!p || p.amt < 0} on={async () => { await patch('settings', 'settings', { cushion: Math.round(m.czk(p!.amt, p!.cur)) }); done('Cushion saved'); }} /></>; }
 
 // ---- details
-export const showTx = (id: string) => openSheet(money.value.txs.find(t => t.id === id)?.name ?? 'Payment', () => <Tx id={id} />);
+export const showTx = (id: string) => deeper(money.value.txs.find(t => t.id === id)?.name ?? 'Payment', () => <Tx id={id} />);
 function Tx({ id }: { id: string }) {
   const m = money.value, t = m.txs.find(x => x.id === id); const [every, setEvery] = useState(true); if (!t) return null;
   const s = t.orig ?? t, acc = m.accounts.find(a => a.id === t.acc)?.v.name ?? 'Cash or other', byAcc = t.own && !!t.partner, key = byAcc ? ruleKey(t.partner) : t.key, same = m.txs.filter(x => (byAcc ? x.partner && ruleKey(x.partner) === key : x.key === t.key) && x.id !== t.id && !(recs.value.get(x.id)!.v as Kinds['tx']).cat).length, conv = s.cur === 'CZK' ? '' : '≈ ' + fmt(Math.abs(t.czk));
@@ -85,25 +87,37 @@ function DocView({ id }: { id: string }) {
     {v.file ? url ? <>{img ? <img src={url} alt={v.name} style="width:100%;border-radius:9px" /> : null}<a class="btn" href={url} download={v.file.name}>Save a copy</a></> : <Go solid={false} t="Open the file" busy="Unlocking" on={load} /> : <p class="t13 mut">No file, only this note.</p>}
     <Danger t="Delete this document" sure="Tap again to delete" on={async () => { await remove([id]); done('Document deleted'); }} /></>;
 }
-export const showHold = (h: HoldRow) => openSheet(h.name, () => <Hold h={h} />);
-function Hold({ h }: { h: HoldRow }) {
-  const inv = h.typed ? recs.value.get(h.id)?.v as Kinds['invest'] : undefined, [a, setA] = useState(''), p = readAmount(a), risk = inv ? inv.risk : money.value.holds.find(x => x.id === h.id)?.risk;
-  return <><div class="row sb base"><span class="fig">{fmt(h.czk)}</span><span class="mut num">{h.cur === 'CZK' ? '' : fmt(h.value, h.cur)}</span></div>{h.gain !== undefined ? <p class="mut">{fmt(h.gain, 'CZK', { sign: true })} since you bought it</p> : null}
+export const showHold = (h: HoldRow) => deeper(h.name, () => <Hold h={h} />);
+function Hold({ h: h0 }: { h: HoldRow }) {
+  const h = money.value.holds.find(x => x.id === h0.id) ?? h0, inv = h.typed ? recs.value.get(h.id)?.v as Kinds['invest'] : undefined, [a, setA] = useState(''), [d, setD] = useState(now.value), p = readAmount(a), risk = inv ? inv.risk : h.risk, tr = money.value.track(h.id), drawn = !!tr && tr.from < now.value; if (h.typed && !inv) return null;
+  return <><div class="row sb base wrap g8"><span class="row base g8">{drawn ? null : <span class="fig">{fmt(h.czk)}</span>}<span class="mut num">{h.cur === 'CZK' ? drawn ? 'Gain so far' : '' : fmt(h.value, h.cur)}</span></span>{h.gain !== undefined ? <span class="t13 b num"><Gain v={h.gain} of={h.czk} /></span> : null}</div>
+    <HoldFacts h={h} />
     <div class="col g6"><span class="t13 mut">Risk</span><Seg label="Risk" items={RISK} value={risk ?? ('' as Risk)} on={r => void (inv ? patch('invest', h.id, { risk: r }) : save([{ t: 'risk', id: 'risk:' + h.id, v: { risk: r } }]))} /></div>
-    {inv ? <><Amount l="Worth today" v={a} on={setA} ph={typed(h.value, h.cur)} /><Go t="Update the value" disabled={!p} on={async () => { const amt = p!.cur === inv.cur ? p!.amt : Math.round(money.value.czk(p!.amt, p!.cur) / money.value.rate(inv.cur) * 100) / 100; await patch('invest', h.id, { values: [...inv.values.filter(v => v.date !== now.value), { date: now.value, amt }] }); done('Value updated'); }} /><Danger t="Delete this investment" sure="Tap again to delete it and its history" on={async () => { await remove([h.id]); done('Investment deleted'); }} /></> : <p class="t13 mut">Comes from Trading 212 once a day.</p>}</>;
+    {inv ? <><Btn on={() => deeper('Its history from a file', () => <PastFile id={h.id} />)}><Icon n="docs" z={16} />Add its history from a file</Btn><Amount l={d === now.value ? 'Worth today' : `Worth on ${shortDay(d)}`} v={a} on={setA} ph={typed(h.value, h.cur)} /><Day l="Day" v={d} on={setD} /><Go t="Save the value" disabled={!p || !d || d > now.value} on={async () => { const amt = p!.cur === inv.cur ? p!.amt : Math.round(money.value.czk(p!.amt, p!.cur, d) / money.value.rate(inv.cur, d) * 100) / 100; await patch('invest', h.id, { values: [...inv.values.filter(v => v.date !== d), { date: d, amt }] }); done('Value saved'); }} />
+      <Btn on={async () => { await patch('invest', h.id, { values: [...inv.values.filter(v => v.date < now.value), { date: now.value, amt: 0 }] }); done('Moved to the past'); }}>I don't have this any more</Btn><Danger t="Delete it completely" sure="Tap again to delete it and its history" on={async () => { await remove([h.id]); done('Investment deleted'); }} /></> : <p class="t13 mut">Comes from Trading 212 once a day.</p>}</>;
 }
-export const showPension = () => openSheet('Pension savings', () => <PensionView />);
+/** Past values of something the app can't read by itself, from any exported table. */
+function PastFile({ id }: { id: string }) {
+  const v = recs.value.get(id)?.v as Kinds['invest'], ref = useRef<HTMLInputElement>(null), [e, setE] = useState(''), [t, setT] = useState<Table | null>(null), [col, setCol] = useState(0), [mode, setMode] = useState<'value' | 'add'>('value'), l = t ? valuesOf(t, col, mode === 'add') : []; if (!v) return null;
+  return <><p class="mut">Any table with a date and an amount on each row works, saved as CSV. For example the overview from Conseq.</p>{e ? <p class="bad" role="alert">{e}</p> : null}<Btn solid={!t} on={() => ref.current?.click()}>{t ? 'Choose another file' : 'Choose the file'}</Btn>
+    <input ref={ref} type="file" hidden accept=".csv,.txt,text/csv" onChange={async x => { const f = x.currentTarget.files?.[0]; x.currentTarget.value = ''; if (!f) return; const q = readTable(new Uint8Array(await f.arrayBuffer())); if (typeof q === 'string') { setE(q); setT(null); return; } setE(''); setT(q); setCol(q.amounts[0].i); }} />
+    {t ? <>{t.amounts.length > 1 ? <Field l="Which column is the amount?"><select class="in" value={col} onChange={x => setCol(+x.currentTarget.value)}>{t.amounts.map(a => <option key={a.i} value={a.i}>{a.name} ({a.sample})</option>)}</select></Field> : null}<div class="col g6"><span class="t13 mut">What is each amount?</span><Seg label="What is each amount?" items={[['value', 'What it was worth'], ['add', 'A payment into it']]} value={mode} on={setMode} /></div>
+      {l.length ? <div class="lines"><Line plain a={`First, ${shortDay(l[0].date)}`} b={fmt(l[0].amt, v.cur)} /><Line plain a={`Last, ${shortDay(l.at(-1)!.date)}`} b={fmt(l.at(-1)!.amt, v.cur)} /></div> : <p class="bad">No amounts in this column.</p>}{mode === 'add' ? <p class="t13 mut">Payments only show what you put in, not how the price moved.</p> : null}
+      <Go t={`Add ${l.length} day${l.length === 1 ? '' : 's'}`} disabled={!l.length} on={async () => { const days = new Set(l.map(x => x.date)); await patch('invest', id, { values: [...v.values.filter(x => !days.has(x.date)), ...l.filter(x => x.date <= now.value)] }); done('History added'); }} /></> : null}</>;
+}
+/** Pension payments whose own account isn't imported. */
+export const showPension = () => { const p = money.value.pension; if (p?.acc) showAccount(p.acc); else openSheet('Pension savings', () => <PensionView />); };
 function PensionView() {
-  const p = money.value.pension, [a, setA] = useState(''), q = readAmount(a), old = p?.id ? recs.value.get(p.id)?.v as Kinds['invest'] : undefined;
-  return <><p class="mut">Money the bank invests for you, like doplňkové penzijní spoření. It counts in your net worth, but not in your investments or your spending.</p>
-    {p ? <div class="lines"><Line plain a="Worth now" b={fmt(p.now)} sub={p.checked ? `Your value from ${shortDay(p.checked)}, plus what you sent since` : 'Counted from what you sent'} />{p.sent ? <Line plain a="You sent" b={fmt(p.sent)} sub={p.month ? `about ${fmt(p.month)} a month` : undefined} /> : null}</div> : <p class="t13 mut">Payments with the category Pension savings add to it by themselves.</p>}
-    <Amount l="What does George show now?" v={a} on={setA} ph="12 500" /><Go t="Save the value" disabled={!q || q.amt < 0} on={async () => { const amt = Math.round(money.value.czk(q!.amt, q!.cur) * 100) / 100; await save([{ t: 'invest', id: p?.id ?? 'pension', v: { name: PENSION, cur: 'CZK', pension: true, values: [...(old?.values ?? []).filter(v => v.date !== now.value), { date: now.value, amt }] } }]); done('Pension savings saved'); }} />
-    {p?.id ? <Danger t="Delete the values I typed" sure="Tap again to delete them" on={async () => { await remove([p.id!]); done('Deleted'); }} /> : null}</>;
+  const p = money.value.pension; if (!p) return null;
+  return <><div class="row sb base"><span class="fig">{fmt(p.now)}</span></div><p class="mut">Counted from the payments you sent there. Import the account's CSV from George to see its real value, and Aranea uses that instead.</p>{p.sent ? <div class="lines"><Line plain a="You sent" b={fmt(p.sent)} sub={p.month ? `about ${fmt(p.month)} a month` : undefined} /></div> : null}
+    <Btn solid on={add.bank}>Import George CSV</Btn>{p.id ? <Danger t="Delete the value I typed" sure="Tap again to delete it" on={async () => { await remove([p.id!]); done('Deleted'); }} /> : null}</>;
 }
 export const showThing = (id: string) => openSheet((recs.value.get(id)?.v as Kinds['thing']).name, () => <ThingView id={id} />);
 function ThingView({ id }: { id: string }) {
-  const v = recs.value.get(id)?.v as Kinds['thing']; const [a, setA] = useState(v ? typed(v.amt, v.cur) : ''), p = readAmount(a); if (!v) return null;
-  return <><div class="lines"><Line plain a="Owned since" b={shortDay(v.date)} />{money.value.docs.filter(d => d.v.thing === id).map(d => <Line key={d.id} a={d.v.name} b={<Icon n="fwd" z={14} />} on={() => showDoc(d.id)} />)}</div><Amount l="What it's worth" v={a} on={setA} /><Go t="Save" disabled={!p} on={async () => { await patch('thing', id, { amt: p!.amt, cur: p!.cur }); done('Value updated'); }} /><Danger t="I don't own this any more" sure="Tap again to remove it" on={async () => { await remove([id]); done('Removed'); }} /></>;
+  const v = recs.value.get(id)?.v as Kinds['thing']; const [a, setA] = useState(v ? typed(v.amt, v.cur) : ''), [end, setEnd] = useState(false), [d, setD] = useState(v?.gone ?? now.value), p = readAmount(a); if (!v) return null;
+  return <><div class="lines"><Line plain a="Owned since" b={shortDay(v.date)} />{v.gone ? <Line plain a="Not yours since" b={shortDay(v.gone)} /> : null}{money.value.docs.filter(d => d.v.thing === id).map(d => <Line key={d.id} a={d.v.name} b={<Icon n="fwd" z={14} />} on={() => showDoc(d.id)} />)}</div><Amount l="What it's worth" v={a} on={setA} /><Go t="Save" disabled={!p} on={async () => { await patch('thing', id, { amt: p!.amt, cur: p!.cur }); done('Value updated'); }} />
+    {v.gone ? <Btn on={async () => { await patch('thing', id, { gone: undefined }); done("It's back with your things"); }}>I have it again</Btn> : end ? <><Day l="Since when don't you have it?" v={d} on={setD} /><p class="t13 mut">Until that day it stays in your net worth and its graph.</p><Go t="Move it to the past" disabled={!d || d < v.date || d > now.value} on={async () => { await patch('thing', id, { gone: d }); done('Moved to the past'); }} /></> : <Btn on={() => setEnd(true)}>I don't own this any more</Btn>}
+    <Danger t="Delete it completely" sure="Tap again to remove it from the past too" on={async () => { await remove([id]); done('Deleted'); }} /></>;
 }
 export const showSub = (s: SubRow) => openSheet(s.name, () => <><div class="row sb base"><span class="fig">{fmt(s.amt, s.cur)}</span><span class="mut">{s.every === 'month' ? 'every month' : 'once a year'}</span></div><div class="lines"><Line plain a="Next" b={shortDay(s.next)} /></div>{s.found ? <><p class="t13 mut">Found in your payments, because it repeats.</p><Btn on={async () => { await save([{ t: 'sub', id: 'subhide:' + s.key, v: { key: s.key, name: s.name, amt: s.amt, cur: s.cur, every: s.every, next: s.next, hidden: true } }]); done('Hidden'); }}>This isn't a subscription</Btn></> : <Danger t="Delete" sure="Tap again to delete" on={async () => { await remove([s.id!]); done('Deleted'); }} />}</>);
 export const showAccount = (id: string) => openSheet((recs.value.get(id)?.v as Kinds['account']).name, () => <Acc id={id} />);
@@ -115,8 +129,21 @@ function Acc({ id }: { id: string }) {
   return <><div class="lines"><Line plain a="Aranea counts" b={fmt(has, v.cur, { exact: true })} sub={v.dataTo ? 'with payments up to ' + shortDay(v.dataTo) : ''} />{v.anchor ? <Line plain a="Balance last checked" b={shortDay(dayOf(new Date(v.anchor.at)))} /> : null}</div>
     <Amount l="Check it: what does George show?" v={a} on={setA} ph="4 600" />{p ? Math.abs(off) < 1 ? <p class="row g8"><Tick />It matches.</p> : <p>George has {fmt(Math.abs(off), v.cur, { exact: true })} {off > 0 ? 'more' : 'less'}. {v.dataTo && v.dataTo < now.value ? `Payments after ${shortDay(v.dataTo)} aren't here yet, so import a new file first. ` : ''}If you save it, Aranea counts from George's number.</p> : null}
     <Text l="Name" v={n} on={setN} /><Text l="Account number" v={num} on={setNum} ph="19-2000145399/0800" />
+    {v.kind === 'bank' ? <label class="row g8 t13 mut" style="min-height:32px"><input type="checkbox" checked={m.penAcc.has(id)} onChange={e => void patch('account', id, { pension: e.currentTarget.checked })} style="width:18px;height:18px;accent-color:#ECEEF1" />This is pension savings, not money to spend</label> : null}
     <Go t={p ? 'Save the balance' : 'Save'} disabled={!n.trim() || (!!a.trim() && !p)} on={() => keep(p?.amt)} />
     <Danger t="Delete this account" sure={`Tap again to delete it with ${count} payments`} on={async () => { await remove([id, ...ids]); done('Account deleted'); }} /></>;
+}
+
+// ---- payments without a category
+export const showSort = () => openSheet('Sort payments', () => <Sort />);
+function Sort() {
+  const m = money.value, [open, setOpen] = useState<string>(''), [kept, setKept] = useState(false);
+  const group = (l: T[]) => { const g = new Map<string, T[]>(); l.forEach(t => g.set(t.key, [...g.get(t.key) ?? [], t])); return [...g.values()]; }, list = group(m.uncategorised), later = group(m.forLater);
+  const pick = async (l: T[], cat: string) => { await save([{ t: 'rule', id: 'rule:' + l[0].key, v: { key: l[0].key, cat } }]); setOpen(''); say(`${l[0].name} is ${cat}`); }, put = async (l: T[], on: boolean) => { await save(l.map(t => ({ t: 'tx', id: t.id, v: { ...(recs.value.get(t.id)!.v as Kinds['tx']), later: on || undefined } }) as Draft)); setOpen(''); };
+  const now = open || list[0]?.[0].key, row = (l: T[], wait: boolean) => { const t = l[0], on = t.key === now, sum = l.reduce((s, x) => s + x.czk, 0); return <div class="line" style="display:block;padding:6px 0" key={t.key}><button type="button" class="row sb g12 full tap" style="min-height:40px" aria-expanded={on} onClick={() => setOpen(on ? '' : t.key)}><span class="col grow"><span class="b any">{t.name}</span><span class="t12 mut">{l.length > 1 ? `${l.length} payments, last on ${shortDay(t.date)}` : shortDay(t.date)}{t.note && t.note !== t.name ? `, ${t.note.slice(0, 60)}` : ''}</span></span><span class="b num nw">{fmt(sum)}</span></button>
+    {on ? <div class="col g12 fade" style="padding:8px 0 10px"><Chips cats items={PICKS} on={c => void pick(l, c)} /><div class="row wrap g8"><Btn on={() => void put(l, !wait)}>{wait ? 'Back to the list' : 'Skip for later'}</Btn><Btn on={() => showTx(t.id)}>Details</Btn></div></div> : null}</div>; };
+  return <>{list.length ? <p class="mut">Pick a category and it's remembered for that name.</p> : <p class="row g8"><Tick />{later.length ? 'Only the ones you skipped are left.' : 'Everything has a category.'}</p>}<div class="lines">{list.map(l => row(l, false))}</div>
+    {later.length ? <><button type="button" class="note tap" aria-expanded={kept} onClick={() => setKept(!kept)}><span class="b">Skipped for later</span><span class="mut">{later.reduce((s, l) => s + l.length, 0)}</span></button>{kept || !list.length ? <div class="lines">{later.map(l => row(l, true))}</div> : null}</> : null}</>;
 }
 
 // ---- George import

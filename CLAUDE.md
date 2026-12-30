@@ -12,14 +12,17 @@ Preact 11, TypeScript, Vite. No server. English text, Czech crowns as the main c
 - Colours carry meaning: `KIND_COLORS` for kinds of money, `COLORS` for categories (check changes for colour blindness), green for money in, orange for money out, amber only for "now" and "look here".
 
 ## Where things are
-- `src/core/`: pure logic, no browser. `compute.ts` turns records into every number shown; `george.ts` reads bank exports; `money.ts` reads and prints amounts; `summary.ts` is exactly what Claude may see.
+- `src/core/`: pure logic, no browser. `compute.ts` turns records into every number shown; `george.ts` reads bank exports; `money.ts` reads and prints amounts; `values.ts` reads an investment's past from any table; `summary.ts` is exactly what Claude may see.
 - `src/store/`: `app.ts` (state and actions), `crypto.ts`, `sync.ts`, `github.ts`, `db.ts`.
 - `src/ui/`: `hide.ts` (hiding amounts, shake), `screens.tsx`, `forms.tsx` (panels), `settings.tsx`, `start.tsx`, `graph.tsx` (`Plot` with the fine lines behind every graph, net worth, forecast), `charts.tsx` (month and year picker, spending charts, recap bars), `nav.ts` (`go` follows a link, `tab` is the phone's bottom bar), `style.css` (Silk colours are the variables at the top).
-- `data-repo/`: what the private repository starts with, including the daily job. After changing it, copy it there by hand.
+- `src/ui/portfolio.tsx`: pies, one holding, what happened in the broker account.
+- `data-repo/`: what the private repository starts with, including the daily job (`daily.mjs` reads, `past.mjs` rebuilds the past). After changing it, copy it there by hand.
 
 ## How data works
-- One record is `{id, t, u, by, del?, v}`. The newest `u` wins. Pension savings are an `invest` record with `pension: true`; its value is the last typed one plus the payments since. Store what the person typed or imported and derive the rest in `compute()`.
-- Synced files are age-encrypted, and signed with Ed25519 together with their path. The daily job has its own signing key that may only write `snap` and `rate` records.
+- One record is `{id, t, u, by, del?, v}`. The newest `u` wins. Pension savings are an imported bank account (`pensionAccounts` finds it); without one they're counted from the payments sent there. Store what the person typed or imported and derive the rest in `compute()`.
+- Synced files are age-encrypted, and signed with Ed25519 together with their path. The daily job has its own signing key that may only write `snap`, `rate`, `act` and `past` records (`JOB_MAY`).
+- Trading 212 gives no past values. Once a week, and on every run by hand, the job reads all past orders, dividends and deposits (`act`), counts backwards from today's holdings and multiplies by public prices from Yahoo, which are used only when they match the prices the person paid; otherwise it draws a line between those. The result is one `past` record: an estimate, drawn paler (`real`, `guess`). A real `snap` always wins. Yahoo and Frankfurter may be asked only for a name or a currency, never told an amount.
+- Categories that were renamed are translated when read (`nowCalled`), saved records keep the old name.
 - `newKeys()` replaces all keys: GitHub changes first in one commit (`swap`), then this device. Other devices notice that `keys/public.json` holds another key, send nothing and ask for the new passphrase (`takeKeys`). The daily job keeps its own key.
 - Changing the record or file format needs a migration: devices already hold data.
 - George files: one file is one account (the real header is `REAL` in `tests/core.test.ts`: `… vlastníka` columns are the own account, `Název protiúčtu` is the shop or person). A file is matched to a saved account by number, by payments already here or by its name (`matchAccount`). A remembered category goes by the shop's name, or by the other account's number for transfers (`ruleKey`). George's transaction ID decides what is already imported (`compareTxs`).
@@ -28,4 +31,5 @@ Preact 11, TypeScript, Vite. No server. English text, Czech crowns as the main c
 - Preact 11 doesn't add `px` to numbers in `style`. Write `h + 'px'`.
 - The page has a strict content policy in `index.html`. A new outside address has to be added there.
 - Every GitHub Pages site of one account shares the same browser storage, so don't publish other people's code from this account.
+- A passkey must be made with `residentKey: 'required'`, and its key asked for even when the phone says nothing about it at creation. Otherwise fingerprint unlock fails on Android.
 - After UI changes run `npm run build`, `flow.mjs`, `layout.mjs` and look at the pictures from `shots.mjs`.

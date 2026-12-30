@@ -7,4 +7,6 @@ it('a shake counts once, and walking, one bump or a steady push do not', () => {
   expect(run(i => [0, Math.sin(i * 16 / 250 * Math.PI) * 9, 0], 600, 16)).toBe(0);
   expect(run(i => [i > 5 && i < 12 ? 40 * (-1) ** (i >> 2) : 0, 0, 0], 60, 16)).toBe(0);
   expect(run(() => [25, 0, 0], 60, 16)).toBe(0);
+  expect(run(i => [Math.sin(i * 16 / 170 * Math.PI) * 20, 0, 0], 300, 16)).toBe(1); // five seconds without a stop
+  expect(run(i => [i > 60 && i < 120 ? 0 : Math.sin(i * 16 / 170 * Math.PI) * 14, 0, 0], 180, 16)).toBe(2);
 });
