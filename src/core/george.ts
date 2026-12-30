@@ -99,6 +99,8 @@ function readJson(text: string): Read | Unread {
 const split = (s: string) => { const t = s.replace(/\s/g, '').toUpperCase(), i = t.match(/^CZ\d{2}(\d{4})(\d{6})(\d{10})$/); if (i) return { no: `${+i[2]}-${+i[3]}`, bank: i[1] }; const m = t.match(/^(?:(\d{1,6})-)?(\d{2,10})(?:\/(\d{4}))?$/); return m ? { no: `${+(m[1] ?? 0)}-${+m[2]}`, bank: m[3] ?? '' } : { no: t, bank: '' }; };
 /** A missing bank code matches any: the building savings bank has its own code, and exports may leave it out. */
 export function sameAccount(a?: string, b?: string): boolean { if (!a || !b) return false; const x = split(a), y = split(b); return x.no === y.no && (x.bank === y.bank || !x.bank || !y.bank); }
+/** One spelling for an account number, however the bank wrote it. */
+export const accountKey = (s: string) => split(s).no;
 export const tail = (own: string) => split(own).no.replace(/\D/g, '').slice(-4);
 
 // ---- several accounts: George makes one file for each

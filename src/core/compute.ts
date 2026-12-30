@@ -1,19 +1,20 @@
 // Turns the saved records into everything the screens show. Nothing here changes any data.
 import { all, type Account, type Holding, type Recs, type Risk, type Tx, type Snap, type Invest, type Settings } from './model.ts';
 import { addDays, addMonths, daysBetween, monthEnd, monthOf, shiftMonth, shortDay, shortMonth, monthName, monthTitle, today as realToday, type Day } from './dates.ts';
-import { fromBank, guess, INCOME, INVEST, merchantKey, NONE, OWN, plain } from './categories.ts';
-import { sameAccount } from './george.ts';
+import { fromBank, guess, INCOME, INVEST, merchantKey, nameKey, NONE, OWN, PENSION, plain, toPerson } from './categories.ts';
+import { accountKey, sameAccount } from './george.ts';
 import { CURRENCIES, FALLBACK_RATES, type Rates } from './money.ts';
 
 export interface T { id: string; acc: string; date: Day; amt: number; cur: string; czk: number; name: string; note: string; partner: string; orig?: { amt: number; cur: string };
-  cat: string; own: boolean; invest: boolean; spend: number; income: number; key: string; docs: string[]; noDoc: boolean; typed: boolean }
-export interface Source { id: string; name: string; color: string; group: 'bank' | 'invest' | 'thing'; at: (d: Day) => number; now: number }
+  cat: string; own: boolean; invest: boolean; pension: boolean; spend: number; income: number; key: string; docs: string[]; noDoc: boolean; typed: boolean }
+export interface Source { id: string; name: string; color: string; group: 'bank' | 'invest' | 'pension' | 'thing'; at: (d: Day) => number; now: number }
 export interface HoldRow { id: string; name: string; where: string; whereId: string; risk?: Risk; cur: string; value: number; czk: number; gain?: number; cash?: boolean; typed?: boolean }
 export interface SubRow { key: string; id?: string; name: string; amt: number; cur: string; czk: number; every: 'month' | 'year'; next: Day; found: boolean }
 export type Range = 'm1' | 'm6' | 'y1' | 'all';
 export interface Change { name: string; amt: number; go?: 'spending' | 'invest'; note?: string }
 
-export const PART_COLORS = ['#E3B04B', '#D3D8E0', '#969EAB', '#626A77', '#454C57'];
+/** Each kind of money has its own colour everywhere. A second account of the same kind gets a darker step of it. */
+export const KIND_COLORS: Record<Source['group'], string[]> = { bank: ['#7FA6D6', '#5D7FA9', '#465F80', '#384B64'], invest: ['#5BB0A0', '#43867A', '#33665D', '#284F48'], pension: ['#9A88D1'], thing: ['#7A828E'] };
 const sum = <A,>(a: A[], f: (x: A) => number) => a.reduce((s, x) => s + f(x), 0);
 const lastBy = <A extends { date: Day }>(sorted: A[], d: Day): A | undefined => { let lo = 0, hi = sorted.length; while (lo < hi) { const m = (lo + hi) >> 1; if (sorted[m].date <= d) lo = m + 1; else hi = m; } return sorted[lo - 1]; };
 
@@ -38,13 +39,14 @@ export function compute(recs: Recs, now: Day = realToday()) {
   // ---- payments
   const raw = all(recs, 'tx').sort((a, b) => a.v.date === b.v.date ? (a.id < b.id ? -1 : 1) : a.v.date < b.v.date ? 1 : -1);
   const ownIds = findOwn(raw, banks);
+  const me = new Set(raw.filter(({ id, v }) => ownIds.has(id) || (v.hint && fromBank(v.hint) === OWN)).map(r => nameKey(r.v.name))); // the person's own name, so that money sent to themselves isn't "Friends"
   const txs: T[] = raw.map(({ id, v }) => {
-    const key = merchantKey(v.name), hint = v.hint ? fromBank(v.hint) : undefined, own = v.cat ? v.cat === OWN : ownIds.has(id) || hint === OWN;
-    const cat = own ? OWN : v.cat ?? rules.get(key) ?? guess(`${v.name} ${v.note ?? ''}`, v.amt) ?? hint ?? NONE;
-    const isOwn = cat === OWN, invest = cat === INVEST, k = czk(v.amt, v.cur, v.date), income = !isOwn && !invest && cat === INCOME ? k : 0;
+    const key = merchantKey(v.name), hint = v.hint ? fromBank(v.hint) : undefined, byAcc = v.partner ? rules.get(ruleKey(v.partner)) : undefined, first = guess(`${v.name} ${v.note ?? ''}`, v.amt), own = v.cat ? v.cat === OWN : byAcc ? byAcc === OWN : ownIds.has(id) || (hint === OWN && first !== PENSION);
+    const cat = own ? OWN : v.cat ?? byAcc ?? rules.get(key) ?? first ?? hint ?? (v.partner && toPerson(v.name, v.hint ?? '', v.amt) && !me.has(nameKey(v.name)) ? 'Friends' : NONE);
+    const isOwn = cat === OWN, invest = cat === INVEST, pension = cat === PENSION, k = czk(v.amt, v.cur, v.date), income = cat === INCOME ? k : 0;
     const to = isOwn && v.partner ? banks.find(b => b.id !== v.acc && sameAccount(b.v.number, v.partner)) : undefined; // both sides carry the person's own name, which says nothing
-    return { id, acc: v.acc, date: v.date, amt: v.amt, cur: v.cur, czk: k, name: to ? `${v.amt < 0 ? 'To' : 'From'} ${to.v.name}` : v.name, note: v.note ?? '', partner: v.partner ?? '', orig: v.orig, cat, own: isOwn, invest,
-      income, spend: isOwn || invest || cat === INCOME ? 0 : -k, key, docs: docsOf.get(id) ?? [], noDoc: !!v.noDoc, typed: v.src === 'typed' };
+    return { id, acc: v.acc, date: v.date, amt: v.amt, cur: v.cur, czk: k, name: to ? `${v.amt < 0 ? 'To' : 'From'} ${to.v.name}` : v.name, note: v.note ?? '', partner: v.partner ?? '', orig: v.orig, cat, own: isOwn, invest, pension,
+      income, spend: isOwn || invest || pension || cat === INCOME ? 0 : -k, key, docs: docsOf.get(id) ?? [], noDoc: !!v.noDoc, typed: v.src === 'typed' };
   });
   const firstTx = txs.at(-1)?.date;
 
@@ -59,22 +61,27 @@ export function compute(recs: Recs, now: Day = realToday()) {
   const snapsOf = (id: string) => snaps.filter(s => s.acc === id);
   const T212 = /trading ?212/;
   const brokerAt = (id: string) => { const l = snapsOf(id); return (d: Day) => { if (!l.length) return 0; const s = lastBy(l, d); if (s) return czk(s.total, s.cur, d); return Math.max(0, czk(l[0].total, l[0].cur, l[0].date) - contrib(T212, d, l[0].date)); }; };
-  const invests = all(recs, 'invest'), things = all(recs, 'thing').sort((a, b) => a.v.date < b.v.date ? 1 : -1);
+  const allInvests = all(recs, 'invest'), invests = allInvests.filter(i => !i.v.pension), things = all(recs, 'thing').sort((a, b) => a.v.date < b.v.date ? 1 : -1);
   const word = (v: Invest) => new RegExp(plain(v.where || v.name).split(/\s+/)[0].replace(/[^a-z0-9]/g, '') || '$^');
   const investAt = (v: Invest) => { const l = [...v.values].sort((a, b) => a.date < b.date ? -1 : 1), re = word(v); return (d: Day) => { if (!l.length) return 0; const x = lastBy(l, d); return x ? czk(x.amt, v.cur, d) : Math.max(0, czk(l[0].amt, v.cur, l[0].date) - contrib(re, d, l[0].date)); }; };
+  // Pension savings: what the bank last showed, plus everything sent since. Until a value is typed, what was sent.
+  const pen = allInvests.find(i => i.v.pension), penTx = txs.filter(t => t.pension), sentTo = (from: Day, to: Day) => -sum(penTx.filter(t => t.date > from && t.date <= to), t => t.czk);
+  const penValues = pen ? [...pen.v.values].sort((a, b) => a.date < b.date ? -1 : 1) : [], penAt = (d: Day) => { const x = lastBy(penValues, d), f = penValues[0]; return Math.max(0, x ? czk(x.amt, pen!.v.cur, d) + sentTo(x.date, d) : f ? czk(f.amt, pen!.v.cur, f.date) - sentTo(d, f.date) : sentTo('', d)); };
   const groups = new Map<string, typeof invests>(); invests.forEach(i => { const w = i.v.where?.trim() || i.v.name; groups.set(w, [...groups.get(w) ?? [], i]); });
 
   const src: Omit<Source, 'color' | 'now'>[] = [
     ...banks.map(b => { const at = bankAt(b.id, b.v); return { id: b.id, name: b.v.name, group: 'bank' as const, at: (d: Day) => czk(at(d), b.v.cur, d) }; }),
     ...brokers.filter(b => snapsOf(b.id).length).map(b => ({ id: b.id, name: b.v.name, group: 'invest' as const, at: brokerAt(b.id) })),
     ...[...groups].map(([w, l]) => { const f = l.map(i => investAt(i.v)); return { id: 'where:' + w, name: w, group: 'invest' as const, at: (d: Day) => sum(f, g => g(d)) }; }),
+    ...(pen || penTx.length ? [{ id: 'pension', name: PENSION, group: 'pension' as const, at: penAt }] : []),
     ...(things.length ? [{ id: 'things', name: 'Things I own', group: 'thing' as const, at: (d: Day) => sum(things.filter(t => t.v.date <= d), t => czk(t.v.amt, t.v.cur, d)) }] : []),
   ];
-  const sources: Source[] = src.map(s => ({ ...s, now: s.at(now), color: '' })).sort((a, b) => b.now - a.now); sources.forEach((s, i) => { s.color = PART_COLORS[Math.min(i, 4)]; });
+  const kinds = Object.keys(KIND_COLORS) as Source['group'][], sources: Source[] = src.map(s => ({ ...s, now: s.at(now), color: '' })).sort((a, b) => kinds.indexOf(a.group) - kinds.indexOf(b.group) || b.now - a.now);
+  sources.forEach((s, i) => { const c = KIND_COLORS[s.group], n = i - sources.findIndex(x => x.group === s.group); s.color = c[Math.min(n, c.length - 1)]; });
   const groupAt = (g: Source['group'], d: Day) => sum(sources.filter(s => s.group === g), s => s.at(d));
   const netAt = (d: Day) => sum(sources, s => s.at(d));
   const net = sum(sources, s => s.now), hasMoney = sources.length > 0;
-  const starts = [firstTx, ...snaps.map(s => s.date), ...invests.flatMap(i => i.v.values.map(v => v.date)), ...things.map(t => t.v.date)].filter((x): x is Day => !!x).sort();
+  const starts = [firstTx, ...snaps.map(s => s.date), ...allInvests.flatMap(i => i.v.values.map(v => v.date)), ...things.map(t => t.v.date)].filter((x): x is Day => !!x).sort();
   const start = starts[0] ?? now;
 
   // ---- graph: a stretch of time, and the same stretch further back
@@ -107,6 +114,7 @@ export function compute(recs: Recs, now: Day = realToday()) {
       if (cur !== 'CZK') { const e = s.at(from) * (rate(cur, to) / rate(cur, from) - 1); d -= e; if (Math.abs(e) >= 1) { fx += e; fxCur.add(cur); } }
       rows.push({ name: b ? `${s.name} prices` : s.name, amt: d, go: 'invest' });
     }
+    const grown = penAt(to) - penAt(from) - sentTo(from, to); if (Math.abs(grown) >= 1) rows.push({ name: PENSION, amt: grown, go: 'invest' });
     const only = [...fxCur]; if (only.length) rows.push({ name: only.length === 1 && only[0] === 'EUR' ? 'Euro to crown rate' : 'Exchange rates', amt: fx });
     const inc = sum(inside, t => t.income), sp = sum(inside, t => t.spend), th = sum(things.filter(t => t.v.date > from && t.v.date <= to), t => czk(t.v.amt, t.v.cur, t.v.date));
     rows.push({ name: 'Money in', amt: inc }, { name: 'Spending', amt: -sp, go: 'spending' }, { name: 'New things I own', amt: th });
@@ -166,10 +174,12 @@ export function compute(recs: Recs, now: Day = realToday()) {
   const bankNow = groupAt('bank', now), cushion = settings.cushion ?? 0;
   const full = Array.from({ length: 6 }, (_, i) => addMonths(monthOf(now), i - 6)).filter(m => firstTx && m >= monthOf(firstTx)).map(m => month(m).spent).sort((a, b) => a - b);
   const typical = full.length ? Math.max(500, Math.round(full[full.length >> 1] / 500) * 500) : 8000, spendPlan = settings.spend ?? typical;
+  /** What usually goes to pension savings each month. It leaves the bank, so the forecast counts it. */
+  const sent = Array.from({ length: 3 }, (_, i) => addMonths(monthOf(now), -i - 1)).map(m => sum(penTx.filter(t => monthOf(t.date) === m), t => -t.czk)).sort((a, b) => a - b), pensionMonth = Math.max(0, Math.round(sent[1]));
   const forecast = (spend: number) => {
     const past = Array.from({ length: 6 }, (_, i) => monthEnd(addMonths(monthOf(now), i - 6))).filter(d => d >= start).map(d => ({ ym: monthOf(d), v: groupAt('bank', d) }));
     let b = bankNow; const left = (daysBetween(now, monthEnd(monthOf(now)))) / 30;
-    const next = Array.from({ length: 7 }, (_, i) => { const ym = addMonths(monthOf(now), i), inc = sum(incomes, r => { let s = 0; for (let k = 0; k < r.v.months; k++) if (monthOf(shiftMonth(r.v.date, k)) === ym && shiftMonth(r.v.date, k) > now) s += czk(r.v.amt, r.v.cur); return s; }); b += inc - spend * (i ? 1 : left); return { ym, v: b, inc }; });
+    const next = Array.from({ length: 7 }, (_, i) => { const ym = addMonths(monthOf(now), i), inc = sum(incomes, r => { let s = 0; for (let k = 0; k < r.v.months; k++) if (monthOf(shiftMonth(r.v.date, k)) === ym && shiftMonth(r.v.date, k) > now) s += czk(r.v.amt, r.v.cur); return s; }); b += inc - (spend + pensionMonth) * (i ? 1 : left); return { ym, v: b, inc }; });
     const before = next.find(n => n.inc > 0), i = before ? next.indexOf(before) : -1, stop = i > 0 ? next[i - 1] : next.at(-1)!, who = i > 0 ? incomes.find(r => monthOf(r.v.date) <= before!.ym && monthOf(shiftMonth(r.v.date, r.v.months - 1)) >= before!.ym) : undefined;
     const span = i > 0 ? next.slice(0, i) : next, zero = span.find(n => n.v < 0), under = next.find(n => n.v < cushion);
     const day1 = `1 ${monthName(addMonths(stop.ym, 1))}`;
@@ -192,8 +202,10 @@ export function compute(recs: Recs, now: Day = realToday()) {
   ];
 
   return { fresh, now, settings, rate, czk, ratesNow, rateDate, accounts, banks, brokers, docs, rules, txs, firstTx, start, sources, netAt, groupAt, net, hasMoney, series, frame, older, changes, month, between, period, pace, knownTo, uncategorised, subs, subMonth, subYear, holds, investNow, gain, gainKnown, snapDate,
-    invests, things, incomes, bankNow, cushion, typical, spendPlan, forecast, goals: all(recs, 'goal'), todo: { age, lastImport, dataTo, wantDoc, oldInvest } };
+    pension: pen || penTx.length ? { id: pen?.id, cur: pen?.v.cur ?? 'CZK', now: penAt(now), sent: sentTo('', now), checked: penValues.at(-1)?.date, month: pensionMonth, last: penTx[0]?.date } : null, invests, things, incomes, bankNow, cushion, typical, spendPlan, forecast, goals: all(recs, 'goal'), todo: { age, lastImport, dataTo, wantDoc, oldInvest } };
 }
+/** Rules for transfers go by the other account's number, because the name is often the person's own. */
+export const ruleKey = (partner: string) => 'acc:' + accountKey(partner);
 export interface Fresh { name: string; at: Day; late: boolean }
 export type Money = ReturnType<typeof compute>;
 

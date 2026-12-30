@@ -36,14 +36,22 @@ let hide = () => false;
 export const hideWhen = (f: () => boolean) => { hide = f; };
 export function fmt(amt: number, cur = 'CZK', o: { sign?: boolean; exact?: boolean; open?: boolean } = {}): string {
   const c = CURRENCIES[cur] ?? { sym: cur, after: true, dp: 2, words: [] };
-  if (!o.open && hide()) return c.after ? '•••' + NBSP + c.sym : c.sym + '•••';
   const dp = o.exact && Math.abs(amt % 1) > 0.004 ? 2 : c.dp;
   const [i, d] = Math.abs(amt).toFixed(dp).split('.');
   const zero = Number(Math.abs(amt).toFixed(dp)) === 0;
   const n = d ? `${group(i)}${cur === 'CZK' ? ',' : '.'}${d}` : group(i);
+  if (!o.open && hide()) { const dots = n.replace(/\d/g, '•' + NBSP).trimEnd(); return c.after ? dots + NBSP + c.sym : c.sym + dots; } // a dot and a space for each digit: about as long as the number
   const sign = zero ? '' : amt < 0 ? MINUS : o.sign ? '+' : '';
   return sign + (c.after ? n + NBSP + c.sym : c.sym + n);
 }
+
+/** Round numbers for the fine lines behind a graph, about `n` of them between two values. */
+export function ticks(lo: number, hi: number, n = 4): number[] {
+  const raw = (hi - lo) / n; if (!(raw > 0)) return []; const p = 10 ** Math.floor(Math.log10(raw)), k = raw / p, step = Math.max(1, (k > 5 ? 10 : k > 2.5 ? 5 : k > 2 ? 2.5 : k > 1 ? 2 : 1) * p), out: number[] = [];
+  for (let i = Math.ceil(lo / step - 1e-9); i * step <= hi + step * 1e-9; i++) out.push(i * step + 0); return out;
+}
+/** A rough amount for the side of a graph: 300k, 1.2M. */
+export const rough = (v: number) => { if (hide()) return ''; const a = Math.abs(v), [d, u] = a >= 1e6 ? [1e6, 'M'] : a >= 1000 ? [1000, 'k'] : [1, '']; return (v < 0 ? MINUS : '') + String(Math.round(a / d * 100) / 100) + u; };
 
 export interface Parsed { ok: true; amt: number; cur: string }
 export interface ParseFail { ok: false; empty?: boolean; error: string }

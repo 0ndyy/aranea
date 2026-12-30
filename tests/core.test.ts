@@ -2,10 +2,10 @@ import { describe, expect, it } from 'vitest';
 import { fmt, hideWhen, parseAmount } from '../src/core/money.ts';
 import { accountName, compareTxs, groupRows, joinTxs, matchAccount, readFile, readNumber, sameAccount, stem, toTxs } from '../src/core/george.ts';
 import { ago, readDate, shiftMonth, weekday } from '../src/core/dates.ts';
-import { compute } from '../src/core/compute.ts';
+import { compute, ruleKey } from '../src/core/compute.ts';
 import { demo } from '../src/core/demo.ts';
 import { merge, type Kinds, type Rec, type Recs } from '../src/core/model.ts';
-import { fromBank, merchantKey, OWN } from '../src/core/categories.ts';
+import { fromBank, merchantKey, OWN, PENSION } from '../src/core/categories.ts';
 import { summary } from '../src/core/summary.ts';
 const R = { CZK: 1, EUR: 25, USD: 20, THB: 0.7 }, s = (x: string) => x.replace(/\u00a0/g, ' ');
 const p = (t: string) => { const r = parseAmount(t, R); return r.ok ? `${r.amt} ${r.cur}` : 'x ' + r.error; };
@@ -94,6 +94,19 @@ describe('money', () => {
   it('newest change wins on every device, in any order', () => { const a = { ...base[2], u: 5, by: 'x' }, b = { ...base[2], u: 5, by: 'y', del: 1 as const }; const m1 = set([a, b]), m2 = set([b, a]); expect(m1.get('a')).toEqual(m2.get('a')); expect(m1.get('a')!.del).toBe(1); });
   it('survives an empty start', () => { const m = compute(new Map(), '2027-01-15'); expect(m.net).toBe(0); expect(m.series('y1').length).toBe(1); expect(m.forecast(8000).next.length).toBe(7); summary(m); });
   it('the summary for Claude has no payments, account numbers or documents', () => { const t = JSON.stringify(summary(compute(set(demo('2027-01-22')), '2027-01-22'))); for (const x of ['/0800', 'Albert', 'KARTA', 'invoice', 'babi']) expect(t).not.toContain(x); });
+});
+describe('friends and pension savings', () => {
+  type V = Kinds['tx']; const out = 'Nezatříděné výdaje|Tuzemská odchozí úhrada', t = (id: string, date: string, name: string, amt: number, more: Partial<V> = {}): Rec => ({ id, t: 'tx', u: 1, by: 'a', v: { acc: 'm', date, amt, cur: 'CZK', name, src: 'george', partner: '987654/0300', hint: out, ...more } });
+  const acc: Rec = { id: 'm', t: 'account', u: 1, by: 'a', v: { name: 'Main', kind: 'bank', cur: 'CZK', number: '111111/0800', anchor: { date: '2027-01-14', amt: 1000, seen: [], at: 1 } } }, run = (...r: Rec[]) => { const m: Recs = new Map(); merge(m, [acc, ...r]); return compute(m, '2027-01-15'); }, cat = (r: Rec) => run(r).txs[0].cat;
+  it('money sent to a person is Friends, a company or a card payment is not', () => {
+    expect([cat(t('a', '2027-01-10', 'Petr Vzor', -100)), cat(t('a', '2027-01-10', 'Vzorová Eva', -100)), cat(t('a', '2027-01-10', 'Obec Vzorov', -100)), cat(t('a', '2027-01-10', 'Petr Vzor', -100, { hint: 'Nezatříděné výdaje|Platba kartou', partner: '' })), cat(t('a', '2027-01-10', 'Petr Vzor', 100)), cat(t('a', '2027-01-10', 'Vzor Stavby s.r.o.', -100))]).toEqual(['Friends', 'Friends', 'No category', 'No category', 'Income', 'No category']);
+    expect(run(t('a', '2027-01-10', 'Petr Vzor', -100)).month('2027-01').spent).toBe(100); });
+  it('money sent to the person themselves is never Friends', () => { const c = run(t('a', '2027-01-10', 'Karel Vzorný', -100, { hint: 'Převod mezi vlastními účty|Tuzemská odchozí úhrada' }), t('b', '2027-01-09', 'Vzorný Karel', -70)); expect(c.txs.map(x => x.cat)).toEqual([OWN, 'No category']); });
+  const pay = ['2026-10-15', '2026-11-15', '2026-12-15'].map((d, i) => t('p' + i, d, 'Česká spořitelna - penzijní společnost', -500));
+  it('pension savings are no spending, no own investment, and stay in the net worth', () => { const c = run(...pay); expect(c.txs.every(x => x.cat === PENSION && x.spend === 0)).toBe(true); expect(c.pension).toMatchObject({ now: 1500, sent: 1500, month: 500 }); expect([c.investNow, c.holds.length, c.month('2026-12').spent, c.net]).toEqual([0, 0, 0, 2500]); expect(c.netAt('2026-11-20')).toBe(1500 + 1000);
+    const f = c.forecast(1000).next; expect(Math.round(f[0].v - f[1].v)).toBe(1500); });
+  it('counts on from the value the bank shows', () => { const c = run(...pay, { id: 'pension', t: 'invest', u: 1, by: 'a', v: { name: PENSION, cur: 'CZK', pension: true, values: [{ date: '2026-11-20', amt: 1100 }, { date: '2026-12-20', amt: 1700 }] } }); expect(c.pension!.now).toBe(1700); expect(c.netAt('2026-12-16') - (1000)).toBe(1600); expect(c.holds).toEqual([]); expect(c.netAt('2026-10-20') - (1000 + 1000)).toBe(600); expect(c.changes('2026-11-30', '2026-12-31').rows).toEqual([{ name: PENSION, amt: 100, go: 'invest' }]); });
+  it('a choice for a transfer is remembered by the account number, even when George calls it an own transfer', () => { const own = 'Převod mezi vlastními účty|Tuzemská odchozí úhrada', c = run(t('a', '2027-01-10', 'Karel Vzorný', -500, { hint: own, partner: '555555/0800' }), t('b', '2027-01-11', 'Karel Vzorný', -900, { hint: own }), { id: 'rule:acc', t: 'rule', u: 1, by: 'a', v: { key: ruleKey('CZ0008000000000000555555'), cat: PENSION } }); expect(c.txs.map(x => x.cat)).toEqual([OWN, PENSION]); });
 });
 describe('months and years', () => {
   const m = compute(new Map(demo('2026-12-29').map(r => [r.id, r])), '2026-12-29');

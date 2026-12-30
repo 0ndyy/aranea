@@ -12,10 +12,12 @@ export interface Tx { acc: string; date: Day; amt: number; cur: string; name: st
   /** George's transaction ID, and its category and type of payment. */ bid?: string; hint?: string }
 export interface Holding { id: string; name: string; cur: string; value: number; cost?: number; cash?: boolean }
 export interface Snap { acc: string; date: Day; cur: string; total: number; items: Holding[]; paidIn?: number }
-export interface Invest { name: string; where?: string; cur: string; cost?: number; risk?: Risk; values: { date: Day; amt: number }[] }
+export interface Invest { name: string; where?: string; cur: string; cost?: number; risk?: Risk; values: { date: Day; amt: number }[];
+  /** The bank's pension savings. Its value grows with every payment sent there, and it stays out of the person's own investments. */ pension?: true }
 export interface Thing { name: string; cur: string; amt: number; date: Day }
 export interface Goal { name: string; cur: string; target: number; saved: number; by?: string }
 export interface Doc { name: string; kind: DocKind; date: Day; until?: Day; tx?: string; thing?: string; amt?: number; cur?: string; file?: { id: string; name: string; type: string; size: number } }
+/** `key` is a shop's name (merchantKey), or "acc:" and the other account's number. */
 export interface Rule { key: string; cat: string }
 export interface Sub { key?: string; name: string; amt: number; cur: string; every: 'month' | 'year'; next: Day; hidden?: boolean }
 export interface Income { name: string; amt: number; cur: string; date: Day; months: number }
