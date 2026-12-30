@@ -1,6 +1,6 @@
 // Turns the saved records into everything the screens show. Nothing here changes any data.
 import { all, type Account, type Holding, type Recs, type Risk, type Tx, type Snap, type Invest, type Settings } from './model.ts';
-import { addDays, addMonths, daysBetween, monthEnd, monthOf, shiftMonth, shortDay, shortMonth, monthName, today as realToday, type Day } from './dates.ts';
+import { addDays, addMonths, daysBetween, monthEnd, monthOf, shiftMonth, shortDay, shortMonth, monthName, monthTitle, today as realToday, type Day } from './dates.ts';
 import { guess, INCOME, INVEST, merchantKey, NONE, OWN, plain } from './categories.ts';
 import { sameAccount } from './george.ts';
 import { CURRENCIES, FALLBACK_RATES, type Rates } from './money.ts';
@@ -10,6 +10,7 @@ export interface T { id: string; acc: string; date: Day; amt: number; cur: strin
 export interface Source { id: string; name: string; color: string; group: 'bank' | 'invest' | 'thing'; at: (d: Day) => number; now: number }
 export interface HoldRow { id: string; name: string; where: string; whereId: string; risk?: Risk; cur: string; value: number; czk: number; gain?: number; cash?: boolean; typed?: boolean }
 export interface SubRow { key: string; id?: string; name: string; amt: number; cur: string; czk: number; every: 'month' | 'year'; next: Day; found: boolean }
+export type Range = 'm1' | 'm6' | 'y1' | 'all';
 export interface Change { name: string; amt: number; go?: 'spending' | 'invest'; note?: string }
 
 export const PART_COLORS = ['#E3B04B', '#D3D8E0', '#969EAB', '#626A77', '#454C57'];
@@ -75,12 +76,23 @@ export function compute(recs: Recs, now: Day = realToday()) {
   const starts = [firstTx, ...snaps.map(s => s.date), ...invests.flatMap(i => i.v.values.map(v => v.date)), ...things.map(t => t.v.date)].filter((x): x is Day => !!x).sort();
   const start = starts[0] ?? now;
 
-  // ---- graph
-  const series = (range: 'm1' | 'm6' | 'y1') => {
-    let days: Day[];
-    if (range === 'm1') { const from = shiftMonth(now, -1) > start ? shiftMonth(now, -1) : start, n = Math.min(10, Math.max(1, daysBetween(from, now))); days = Array.from({ length: n + 1 }, (_, i) => addDays(from, Math.round(i * daysBetween(from, now) / n))); }
-    else { const n = range === 'm6' ? 6 : 12; days = Array.from({ length: n }, (_, i) => monthEnd(addMonths(monthOf(now), i - n))).filter(d => d >= start).concat(now); if (days.length < 4 && start < now) return series('m1'); }
-    return [...new Set(days)].map(d => ({ date: d, label: d === now ? 'Today' : range === 'm1' || d !== monthEnd(monthOf(d)) ? shortDay(d, now) : shortMonth(monthOf(d)), net: netAt(d) }));
+  // ---- graph: a stretch of time, and the same stretch further back
+  const frame = (range: Range, back = 0): { from: Day; to: Day; title: string } => {
+    const ym = monthOf(now), y = +now.slice(0, 4) - back;
+    if (range === 'all') return { from: start, to: now, title: 'Everything so far' };
+    if (!back) return { from: range === 'm1' ? shiftMonth(now, -1) : monthEnd(addMonths(ym, range === 'm6' ? -6 : -12)), to: now, title: range === 'm1' ? 'Last month' : range === 'm6' ? 'Last 6 months' : 'Last 12 months' };
+    if (range === 'y1') return { from: `${y - 1}-12-31`, to: `${y}-12-31`, title: String(y) };
+    if (range === 'm1') return { from: monthEnd(addMonths(ym, -back - 1)), to: monthEnd(addMonths(ym, -back)), title: monthTitle(addMonths(ym, -back)) };
+    const last = addMonths(ym, -6 * back), first = addMonths(last, -5); return { from: monthEnd(addMonths(first, -1)), to: monthEnd(last), title: `${first.slice(0, 4) === last.slice(0, 4) ? monthName(first).slice(0, 3) : shortMonth(first)} to ${shortMonth(last)}` };
+  };
+  /** Is there anything to see one step further back? */
+  const older = (range: Range, back: number) => range !== 'all' && frame(range, back + 1).to > start;
+  const series = (range: Range, back = 0) => {
+    const f = frame(range, back), from = f.from > start ? f.from : start, to = f.to, span = Math.max(0, daysBetween(from, to));
+    let days: Day[] = [];
+    if (range !== 'm1' && span > 80) { for (let d = from === start ? monthEnd(monthOf(start)) : from; d < to; d = monthEnd(addMonths(monthOf(d), 1))) days.push(d); if (days.length > 37) { const step = Math.ceil(days.length / 36), n = days.length; days = days.filter((_, i) => (n - 1 - i) % step === 0); } if (from === start && days[0] !== start) days.unshift(start); }
+    else { const n = Math.min(10, Math.max(1, span)); days = Array.from({ length: n }, (_, i) => addDays(from, Math.round(i * span / n))); }
+    return [...new Set([...days, to])].map(d => ({ date: d, label: d === now ? 'Today' : range === 'm1' || d !== monthEnd(monthOf(d)) ? shortDay(d, now) : shortMonth(monthOf(d)), net: netAt(d) }));
   };
 
   // ---- what moved the total between two days. The rows always add up to the whole change.
@@ -101,16 +113,34 @@ export function compute(recs: Recs, now: Day = realToday()) {
     return { rows: rows.filter(r => Math.abs(r.amt) >= 1), total };
   };
 
-  // ---- months of spending
-  const month = (ym: string) => { const list = txs.filter(t => monthOf(t.date) === ym), cats = new Map<string, number>(); list.forEach(t => { if (t.spend) cats.set(t.cat, (cats.get(t.cat) ?? 0) + t.spend); });
-    return { list, spent: sum(list, t => t.spend), income: sum(list, t => t.income), cats: [...cats].filter(c => c[1] > 0.5).sort((a, b) => b[1] - a[1]).map(([name, amt]) => ({ name, amt })) }; };
+  // ---- spending in any stretch of days
+  const between = (from: Day, to: Day) => { const list = txs.filter(t => t.date >= from && t.date <= to), cats = new Map<string, number>(), days = new Map<Day, number>(), shops = new Map<string, { name: string; n: number; amt: number }>(); let big: T | undefined;
+    for (const t of list) { if (!t.spend) continue; cats.set(t.cat, (cats.get(t.cat) ?? 0) + t.spend); days.set(t.date, (days.get(t.date) ?? 0) + t.spend); if (t.spend < 0) continue; if (!big || t.spend > big.spend) big = t; const s = shops.get(t.key) ?? { name: t.name, n: 0, amt: 0 }; s.n++; s.amt += t.spend; shops.set(t.key, s); }
+    return { list, days, big, shops: [...shops.values()].sort((a, b) => b.amt - a.amt), spent: sum(list, t => t.spend), income: sum(list, t => t.income), cats: [...cats].filter(c => c[1] > 0.5).sort((a, b) => b[1] - a[1]).map(([name, amt]) => ({ name, amt })) }; };
+  const month = (ym: string) => between(ym + '-01', monthEnd(ym));
+  /** The last day the payments are known for: the newest import or a newer typed purchase. */
+  const known = [firstTx ?? '', txs[0]?.date ?? '', ...banks.map(b => b.v.dataTo ?? '')].sort().at(-1)!, knownTo = known && known < now ? known : now;
+  /** A month "2026-11" or a year "2026": its days, the part that has data, and the stretch before it when that one is complete enough to compare. */
+  const period = (p: string) => {
+    const y = p.length === 4, first = y ? p + '-01-01' : p + '-01', end = y ? p + '-12-31' : monthEnd(p), open = end >= now, to = end > knownTo ? knownTo : end, from = firstTx && firstTx > first ? firstTx : first, prev = y ? String(+p - 1) : addMonths(p, -1), pf = y ? prev + '-01-01' : prev + '-01', pe = y ? prev + '-12-31' : monthEnd(prev);
+    const pto = open ? (y ? shiftMonth(to, -12) : shiftMonth(to, -1)) : pe, fair = !!firstTx && to >= first && daysBetween(pf, firstTx) <= 6;
+    const whole = y ? Array.from({ length: 12 }, (_, i) => `${p}-${String(i + 1).padStart(2, '0')}`).filter(x => x + '-01' >= from && monthEnd(x) <= to) : [];
+    /** What a full month costs on average that year. */ const avg = whole.length > 1 ? sum(whole, x => month(x).spent) / whole.length : null;
+    return { whole, avg, first, end, from, to, open, empty: !firstTx || to < from, now: between(first, end), prev, before: fair ? between(pf, pto) : null, days: Math.max(0, daysBetween(from, to) + 1) };
+  };
+  /** Spending day by day in a month, next to the average of up to six full months before it. */
+  const pace = (ym: string) => {
+    const q = period(ym), run = (m: string) => { const d = month(m).days, n = +monthEnd(m).slice(8); let s = 0; return Array.from({ length: n }, (_, i) => s += d.get(`${m}-${String(i + 1).padStart(2, '0')}`) ?? 0); };
+    const n = +monthEnd(ym).slice(8), real = q.empty ? [] : run(ym).slice(0, +q.to.slice(8)), old = Array.from({ length: 6 }, (_, i) => addMonths(ym, -i - 1)).filter(m => firstTx && daysBetween(m + '-01', firstTx) <= 6).map(run);
+    return { n, real, usual: old.length >= 2 ? Array.from({ length: n }, (_, i) => sum(old, o => o[Math.min(i, o.length - 1)]) / old.length) : null };
+  };
   const uncategorised = txs.filter(t => t.cat === NONE);
 
   // ---- subscriptions: the same shop, a similar amount, evenly spaced
   const saved = all(recs, 'sub'), hidden = new Set(saved.filter(s => s.v.hidden).map(s => s.v.key)), subs: SubRow[] = [];
   const byKey = new Map<string, T[]>(); txs.forEach(t => { if (t.spend > 0) byKey.set(t.key, [...byKey.get(t.key) ?? [], t]); });
-  for (const [key, l] of byKey) {
-    if (hidden.has(key)) continue;
+  for (const [key, every0] of byKey) {
+    if (hidden.has(key)) continue; const l = every0.slice(0, 6); // only the newest ones, so an old gap or price doesn't matter
     const gaps = l.slice(1).map((t, i) => daysBetween(t.date, l[i].date)), steady = (a: number, b: number) => gaps.length > 0 && gaps.every(g => g >= a && g <= b), amts = l.map(t => t.spend), mid = [...amts].sort((a, b) => a - b)[amts.length >> 1];
     const even = amts.every(a => Math.abs(a - mid) <= mid * 0.2), known = l[0].cat === 'Subscriptions';
     const every = steady(26, 35) && even && (l.length >= 3 || known) ? 'month' as const : steady(350, 380) && even && !['Shopping', 'Food', 'Clothes', 'Fun', 'Travel'].includes(l[0].cat) ? 'year' as const : null; if (!every) continue;
@@ -152,7 +182,7 @@ export function compute(recs: Recs, now: Day = realToday()) {
   const wantDoc = txs.find(t => !t.docs.length && !t.noDoc && t.spend >= 1000 && daysBetween(t.date, now) <= 30 && ['Shopping', 'Clothes', 'Home', 'School', 'Travel', 'Other', 'Fun'].includes(t.cat));
   const oldInvest = invests.filter(i => daysBetween([...i.v.values].sort((a, b) => a.date < b.date ? 1 : -1)[0]?.date ?? now, now) > 90)[0];
 
-  return { now, settings, rate, czk, ratesNow, rateDate, accounts, banks, brokers, docs, rules, txs, firstTx, start, sources, netAt, groupAt, net, hasMoney, series, changes, month, uncategorised, subs, subMonth, subYear, holds, investNow, gain, gainKnown, snapDate,
+  return { now, settings, rate, czk, ratesNow, rateDate, accounts, banks, brokers, docs, rules, txs, firstTx, start, sources, netAt, groupAt, net, hasMoney, series, frame, older, changes, month, between, period, pace, knownTo, uncategorised, subs, subMonth, subYear, holds, investNow, gain, gainKnown, snapDate,
     invests, things, incomes, bankNow, cushion, typical, spendPlan, forecast, goals: all(recs, 'goal'), todo: { age, lastImport, dataTo, wantDoc, oldInvest } };
 }
 export type Money = ReturnType<typeof compute>;
@@ -162,8 +192,8 @@ function findOwn(raw: { id: string; v: Tx }[], banks: { id: string; v: Account }
   const own = new Set<string>();
   for (const t of raw) if (t.v.partner && banks.some(b => b.id !== t.v.acc && sameAccount(b.v.number, t.v.partner))) own.add(t.id);
   // The other side of a transfer: the same amount, opposite sign, another own account, within three days.
-  const plus = raw.filter(t => t.v.amt > 0 && t.v.acc && !t.v.cat), used = new Set<string>();
-  for (const m of raw) { if (m.v.amt >= 0 || !m.v.acc || m.v.cat) continue;
+  const says = (v: Tx) => `${v.name} ${v.note ?? ''}`, plus = raw.filter(t => t.v.amt > 0 && t.v.acc && !t.v.cat && (own.has(t.id) || !/\burok|interest/.test(plain(says(t.v))))), used = new Set<string>();
+  for (const m of raw) { if (m.v.amt >= 0 || !m.v.acc || m.v.cat || (!own.has(m.id) && guess(says(m.v), -1))) continue; // a known shop is never a transfer
     const known = banks.find(b => b.id === m.v.acc)?.v.number;
     const p = plus.filter(p => !used.has(p.id) && p.v.acc !== m.v.acc && p.v.cur === m.v.cur && Math.abs(p.v.amt + m.v.amt) < 0.005 && Math.abs(daysBetween(m.v.date, p.v.date)) <= 3
       && (!m.v.partner || own.has(m.id) || !banks.find(b => b.id === p.v.acc)?.v.number) && (!p.v.partner || own.has(p.id) || !known))

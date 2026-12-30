@@ -1,14 +1,15 @@
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { fmt } from '../core/money.ts';
+import type { Range } from '../core/compute.ts';
 import { money } from '../store/app.ts';
-import { Roll, Seg } from './bits.tsx';
+import { Icon, Roll, Seg } from './bits.tsx';
 import { calm, wide } from './nav.ts';
 type P = { date: string; label: string; net: number };
 const r2 = (n: number) => n.toFixed(2); let drawn = false; export const resetGraph = () => { drawn = false; };
-const range = { v: 'y1' as 'm1' | 'm6' | 'y1' };
+const range = { v: 'y1' as Range };
 /** The net worth line, with threads hanging under it like a web. It draws itself once each time the app opens. */
 export function NetWorth() {
-  const m = money.value, [rg, setRg] = useState(range.v), [hp, setHp] = useState<number | null>(null), pts: P[] = m.series(rg), n = pts.length, line = useRef<SVGPathElement>(null), web = useRef<HTMLDivElement>(null), last = useRef('');
+  const m = money.value, [rg, setRg] = useState(range.v), [back, setBack] = useState(0), [hp, setHp] = useState<number | null>(null), pts: P[] = m.series(rg, back), n = pts.length, line = useRef<SVGPathElement>(null), web = useRef<HTMLDivElement>(null), last = useRef('');
   const spin = useRef(!drawn && n > 1).current; drawn = drawn || n > 1; const h = wide.value ? 214 : 112;
   const vs = pts.map(p => p.net), lo = Math.min(...vs), hi = Math.max(...vs), pad = Math.max((hi - lo) * 0.08, Math.abs(hi) * 0.004, 1), at = hp !== null && hp < n ? hp : n - 1, cur = pts[at];
   const X = (i: number) => n > 1 ? 100 * i / (n - 1) : 100, Y = (v: number) => 100 - 100 * (v - lo + pad) / (hi - lo + 2 * pad), AX = 50, AY = 175, q = (i: number, k: number) => [AX + (X(i) - AX) * k, AY + (Y(vs[i]) - AY) * k];
@@ -23,14 +24,17 @@ export function NetWorth() {
   const key = (e: KeyboardEvent) => { const s = e.key === 'ArrowLeft' ? -1 : e.key === 'ArrowRight' ? 1 : 0; if (s) { e.preventDefault(); setHp(Math.min(n - 1, Math.max(0, at + s))); } };
   const svg = (kids: any, o = 'hidden') => <svg aria-hidden="true" viewBox="0 0 100 100" preserveAspectRatio="none" style={{ overflow: o }}>{kids}</svg>, path = (p: string, c: string, w: number, o = 1) => <path d={p} fill="none" stroke={c} stroke-width={w} opacity={o} stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke" />;
   const c = (k: string) => spin ? k : '';
-  const seg = <Seg label="Time" items={[['m1', '1 month'], ['m6', '6 months'], ['y1', '1 year']]} value={rg} on={k => { range.v = k; setRg(k); setHp(null); }} />;
-  const nums = <div class="col g2"><span class="t13 mut">Net worth · {cur.label}</span><span class="big"><Roll v={cur.net} /></span>{n > 1 ? <span class="t13 mut"><Roll v={vs[n - 1] - vs[0]} sign /> since {pts[0].label}</span> : <span class="t13 mut">The graph starts today</span>}</div>;
-  return <section class={'card hero' + (wide.value ? ' g16' : '')} style={wide.value ? 'padding:20px' : ''}>{wide.value ? <div class="row sb wrap g12 top">{nums}<div style="width:270px">{seg}</div></div> : nums}
+  const move = (k: number) => { setBack(k); setHp(null); }, more = m.older(rg, back);
+  const seg = <Seg label="Time" items={[['m1', '1 month'], ['m6', '6 months'], ['y1', '1 year'], ['all', 'All']]} value={rg} on={k => { range.v = k; setRg(k); move(0); }} />;
+  // always the same row in the same place, whatever the number or the range is
+  const ctl = <div class="gctl"><div class="row"><button type="button" class="ib" aria-label="Earlier" disabled={!more} onClick={() => move(back + 1)}><Icon n="back" /></button><span class="b fade" key={rg + back} aria-live="polite">{m.frame(rg, back).title}</span><button type="button" class="ib" aria-label="Later" disabled={!back} onClick={() => move(back - 1)}><Icon n="fwd" /></button></div>{seg}</div>;
+  const nums = <div class="col g2"><span class="t13 mut">Net worth · {cur.label}</span><span class="big"><Roll v={cur.net} /></span>{n > 1 ? <span class="t13 mut"><Roll v={vs[n - 1] - vs[0]} sign /> {back ? `from ${pts[0].label} to ${pts[n - 1].label}` : `since ${pts[0].label}`}</span> : <span class="t13 mut">The graph starts today</span>}</div>;
+  return <section class={'card hero' + (wide.value ? ' g16' : '')} style={wide.value ? 'padding:20px' : ''}>{nums}
     {n > 1 ? <><div class="graph" style={{ height: h + 'px' }} role="slider" tabIndex={0} aria-label="Net worth over time" aria-valuemin={0} aria-valuemax={n - 1} aria-valuenow={at} aria-valuetext={`${cur.label}: ${fmt(cur.net)}`} onKeyDown={key} onBlur={() => setHp(null)} onMouseLeave={() => setHp(null)} onPointerDown={scrub} onPointerMove={scrub}>
       <div class="lay" ref={web}><div class={'lay ' + c('w2')}>{svg(path(rays, '#9AA2AF', 0.8, 0.6))}</div>{[0.93, 0.85, 0.76, 0.66, 0.55].map((k, i) => <div key={k} class={'lay ' + c('w3')} style={{ animationDelay: 460 + i * 55 + 'ms' }}>{svg(path(ring(k), '#B9C0CB', 0.8, 0.55))}</div>)}{hp !== null ? svg(path(ray(at), '#E3B04B', 1.2)) : null}</div>
-      <div class={'lay ' + c('w1')}><svg aria-hidden="true" viewBox="0 0 100 100" preserveAspectRatio="none" style="overflow:visible"><path ref={line} d={d} fill="none" stroke="#F4F6F9" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke" /></svg>{pts.map((p, i) => <span key={p.date} class="pt" style={{ left: X(i) + '%', top: Y(p.net) + '%' }} />)}</div>
+      <div class={'lay ' + c('w1')}><svg aria-hidden="true" viewBox="0 0 100 100" preserveAspectRatio="none" style="overflow:visible"><path ref={line} d={d} fill="none" stroke="#F4F6F9" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke" /></svg>{n > 26 ? null : pts.map((p, i) => <span key={p.date} class="pt" style={{ left: X(i) + '%', top: Y(p.net) + '%' }} />)}</div>
       <div class="dot" style={{ transform: `translate(${X(at)}%, ${Y(cur.net)}%)` }}><span class={c('w4')} /></div></div>
-    <div class="row sb t12 mut"><span>{pts[0].label}</span><span>low {fmt(lo)} · high {fmt(hi)}</span><span>Today</span></div></> : null}{wide.value ? null : seg}</section>;
+    <div class="row sb t12 mut"><span>{pts[0].label}</span><span>low {fmt(lo)} · high {fmt(hi)}</span><span>{pts[n - 1].label}</span></div>{ctl}</> : null}</section>;
 }
 /** Bank balance: solid is real, dotted is the forecast. */
 export function Forecast({ past, next, cushion, h }: { past: { ym: string; v: number }[]; next: { ym: string; v: number }[]; cushion: number; h: number }) {

@@ -1,8 +1,8 @@
 import { useState } from 'preact/hooks';
 import type { ComponentChildren } from 'preact';
 import { fmt } from '../core/money.ts';
-import { addDays, addMonths, daysBetween, monthEnd, monthName, monthOf, monthTitle, shiftMonth, shortDay, shortMonth, weekday } from '../core/dates.ts';
-import { NONE } from '../core/categories.ts';
+import { addDays, addMonths, daysBetween, monthEnd, monthName, monthOf, shiftMonth, shortDay, shortMonth, weekday } from '../core/dates.ts';
+import { colorOf, NONE } from '../core/categories.ts';
 import type { HoldRow, T } from '../core/compute.ts';
 import type { DocKind, Risk } from '../core/model.ts';
 import { summary } from '../core/summary.ts';
@@ -10,10 +10,11 @@ import { isDemo, money, now, patch, ratesError, syncing } from '../store/app.ts'
 import { amounts, Btn, Card, Head, Icon, IconBtn, Line, More, Roll, Seg, Tick } from './bits.tsx';
 import { Forecast, NetWorth } from './graph.tsx';
 import { add, showAccount, showDoc, showHold, showSub, showThing, showTx } from './forms.tsx';
-import { go, monthShift, onlyCat, screen, spendTab, wide, type Screen } from './nav.ts';
+import { CatList, Donut, Flow, MonthDays, Pace, PeriodBar, Tile, titleOf, YearBars, YearDays } from './charts.tsx';
+import { go, onlyCat, onlyDay, recapAt, screen, spendAt, spendTab, wide, type Screen } from './nav.ts';
 import { Security, SyncCard } from './settings.tsx';
 
-export const TITLES: Record<Screen, string> = { home: 'Home', spending: 'Spending', invest: 'Investments', plan: 'Plan', more: 'More', recap: 'Monthly recap', docs: 'Documents', accounts: 'Accounts and settings', claude: 'Claude' };
+export const TITLES: Record<Screen, string> = { home: 'Home', spending: 'Spending', invest: 'Investments', plan: 'Plan', more: 'More', recap: 'Recap', docs: 'Documents', accounts: 'Accounts and settings', claude: 'Claude' };
 const Top = ({ s, back, plus, children }: { s: Screen; back?: Screen; plus?: [string, () => void]; children?: ComponentChildren }) => wide.value
   ? <div class="ltop"><h1>{TITLES[s]}</h1><div class="row g8">{children}{plus ? <Btn on={plus[1]}><Icon n="plus" z={16} />{plus[0]}</Btn> : null}</div></div>
   : <div class="head"><div class="row">{back ? <IconBtn n="back" label="Back" on={() => go(back)} /> : null}<h1>{TITLES[s]}</h1></div><div class="row">{plus ? <IconBtn n="plus" label={plus[0]} on={plus[1]} /> : null}{back ? null : <IconBtn n="more" label="More: recap, documents, accounts" on={() => go('more')} />}</div></div>;
@@ -50,25 +51,43 @@ export function Home() {
 }
 
 // ---- spending
-const ym = () => addMonths(monthOf(now.value), monthShift.value);
-const Month = () => { const m = money.value, min = m.firstTx ? monthOf(m.firstTx) : monthOf(m.now), y = ym(); return <div class="row sb"><button type="button" class="ib" aria-label="Previous month" disabled={y <= min} onClick={() => { monthShift.value--; }}><Icon n="back" /></button><span class="t15 b fade" key={y}>{monthTitle(y)}</span><button type="button" class="ib" aria-label="Next month" disabled={monthShift.value >= 0} onClick={() => { monthShift.value++; }}><Icon n="fwd" /></button></div>; };
-function TxLine({ t }: { t: T }) { const s = t.orig ?? t, own = t.own; return <Line dim={own} a={t.name} sub={`${shortDay(t.date)} · ${t.cat}${t.docs.length ? ' · receipt' : ''}`} b={fmt(own ? Math.abs(s.amt) : s.amt, s.cur)} small={own || t.invest ? 'not counted' : s.cur === 'CZK' ? undefined : '≈ ' + fmt(Math.abs(t.czk))} on={() => showTx(t.id)} />; }
+const at = () => spendAt.value || monthOf(now.value);
+const clear = () => { onlyCat.value = onlyDay.value = ''; };
+const spendPick = () => ({ get: at, set: (p: string) => { spendAt.value = p === monthOf(now.value) ? '' : p; onlyDay.value = ''; }, first: money.value.firstTx ? monthOf(money.value.firstTx) : monthOf(money.value.now) });
+const pickCat = (c: string) => { onlyCat.value = onlyCat.value === c ? '' : c; if (!wide.value && onlyCat.value) spendTab.value = 'tx'; };
+const pickDay = (d: string) => { onlyDay.value = onlyDay.value === d ? '' : d; if (!wide.value && onlyDay.value) spendTab.value = 'tx'; };
+function TxLine({ t }: { t: T }) { const s = t.orig ?? t, own = t.own; return <Line dim={own} a={<span class="row g8"><span class="sw" style={{ background: own || t.invest || t.income ? 'transparent' : colorOf(t.cat) }} /><span class="any">{t.name}</span></span>} sub={<span style="padding-left:18px">{t.cat}{t.docs.length ? ' · receipt' : ''}</span>} b={fmt(own ? Math.abs(s.amt) : s.amt, s.cur)} small={own || t.invest ? 'not counted' : s.cur === 'CZK' ? undefined : '≈ ' + fmt(Math.abs(t.czk))} on={() => showTx(t.id)} />; }
 function Payments() {
-  const m = money.value, q = m.month(ym()), [find, setFind] = useState(''), w = find.trim().toLowerCase(), [n, setN] = useState(60);
-  const list = (w ? m.txs.filter(t => `${t.name} ${t.cat} ${t.note}`.toLowerCase().includes(w)) : q.list).filter(t => !onlyCat.value || t.cat === onlyCat.value);
-  return <Card cls={wide.value ? 'pad16' : ''}>{wide.value ? <h2>Payments</h2> : null}<input class="in" type="search" aria-label="Find a payment" placeholder="Find in all months" value={find} onInput={e => { setFind(e.currentTarget.value); setN(60); }} />{onlyCat.value ? <button type="button" class="chip row g8" style="align-self:flex-start" onClick={() => { onlyCat.value = ''; }}>{onlyCat.value} only<Icon n="x" z={14} /></button> : null}
-    <div class="lines">{list.slice(0, n).map(t => <TxLine key={t.id} t={t} />)}{list.length ? null : <div class="line mut">{w ? 'Nothing called that' : 'No payments in this month'}</div>}</div>{list.length > n ? <Btn on={() => setN(n + 200)}>Show more</Btn> : null}</Card>;
+  const m = money.value, p = m.period(at()), [find, setFind] = useState(''), w = find.trim().toLowerCase(), [n, setN] = useState(60);
+  const list = (w ? m.txs.filter(t => `${t.name} ${t.cat} ${t.note}`.toLowerCase().includes(w)) : p.now.list).filter(t => (!onlyCat.value || t.cat === onlyCat.value) && (!onlyDay.value || w || t.date === onlyDay.value)), rows: ComponentChildren[] = [], sums = new Map<string, number>(); list.forEach(t => sums.set(t.date, (sums.get(t.date) ?? 0) + t.spend)); let last = '';
+  for (const t of list.slice(0, n)) { if (t.date !== last) { last = t.date; const s = sums.get(last)!; rows.push(<div class="dayhead" key={last}><span>{weekday(last)} {shortDay(last)}</span>{s > 0.5 ? <span class="num">{fmt(-s)}</span> : null}</div>); } rows.push(<TxLine key={t.id} t={t} />); }
+  const chip = (l: string, off: () => void) => <button type="button" class="chip row g8" onClick={off}>{l}<Icon n="x" z={14} /></button>;
+  return <Card cls={wide.value ? 'pad16' : ''}>{wide.value ? <h2>Payments</h2> : null}<input class="in" type="search" aria-label="Find a payment" placeholder="Find in all payments" value={find} onInput={e => { setFind(e.currentTarget.value); setN(60); }} />{onlyCat.value || onlyDay.value ? <div class="row wrap g6">{onlyCat.value ? chip(`${onlyCat.value} only`, () => { onlyCat.value = ''; }) : null}{onlyDay.value && !w ? chip(`${shortDay(onlyDay.value)} only`, () => { onlyDay.value = ''; }) : null}</div> : null}
+    <div>{rows}{list.length ? null : <div class="line mut">{w ? 'Nothing called that' : 'No payments here'}</div>}</div>{list.length > n ? <Btn on={() => setN(n + 200)}>Show more</Btn> : null}</Card>;
 }
-const Cats = ({ inside }: { inside?: boolean }) => { const q = money.value.month(ym()), top = q.cats[0]?.amt ?? 1, body = <div class="lines">{q.cats.map(c => <button type="button" class="cat tap" key={c.name} aria-pressed={onlyCat.value === c.name} onClick={() => { onlyCat.value = onlyCat.value === c.name ? '' : c.name; if (!wide.value) spendTab.value = 'tx'; }}><span class="row sb full"><span style={{ fontWeight: onlyCat.value === c.name ? 600 : 400 }}>{c.name}</span><span class="b num">{fmt(c.amt)}</span></span><span class="bar" aria-hidden="true" style={{ width: Math.max(2, 100 * c.amt / top) + '%' }} /></button>)}{q.cats.length ? null : <div class="line mut">Nothing spent in this month</div>}</div>; return inside ? body : <Card>{body}</Card>; };
+const box = () => wide.value ? 'pad16' : '';
+/** The big number of a month or a year, with what it means underneath. */
+function Spent() {
+  const m = money.value, v = at(), p = m.period(v), q = p.now, y = v.length === 4, pc = y ? null : m.pace(v), d = pc?.usual && pc.real.length ? pc.real.at(-1)! - pc.usual[pc.real.length - 1] : null, old = y && p.before ? p.before.spent : null;
+  const say = p.empty ? (p.open ? 'Nothing imported for this month yet' : 'No payments here') : d !== null ? (Math.abs(d) < Math.max(200, pc!.usual!.at(-1)! * 0.05) ? 'About as much as usual' : `${fmt(Math.abs(d))} ${d > 0 ? 'more' : 'less'} than usual${p.open ? ` by ${shortDay(p.to)}` : ''}`) : old !== null ? `${fmt(Math.abs(q.spent - old))} ${q.spent > old ? 'more' : 'less'} than in ${p.prev}${p.open ? ' by this day' : ''}` : y && m.firstTx && p.from > p.first ? `Your payments start on ${shortDay(m.firstTx)}` : '';
+  return <Card cls="pad16"><div class="col g2"><span class="t13 mut">Spent in {titleOf(v)}{p.open ? ' so far' : ''}</span><span class={wide.value ? 'big' : 'big sm'}><Roll v={q.spent} /></span>{say ? <span class="t13">{say}</span> : null}</div>
+    {y ? <><YearBars y={v} on={x => spendPick().set(x)} h={wide.value ? 180 : 132} /><div class="tiles">{p.avg ? <Tile a="A month, on average" b={fmt(p.avg)} /> : null}<Tile a="Came in" b={fmt(q.income)} /></div></> : <><Pace ym={v} h={wide.value ? 130 : 96} />{q.income > 0.5 ? <span class="t13 mut">{fmt(q.income)} came in</span> : null}</>}</Card>;
+}
+function Where() {
+  const v = at(), q = money.value.period(v).now; if (!q.cats.length) return null; const d = <Donut cats={q.cats} on={pickCat} picked={onlyCat.value} label={v.length === 4 ? 'All of ' + v : 'All together'} z={wide.value ? 184 : 190} />;
+  return <Card cls={box()}><h2>Where it went</h2>{d}<CatList cats={q.cats} on={pickCat} picked={onlyCat.value} /></Card>;
+}
+function Days() { const v = at(); return v.length === 4 ? <Card cls={box()}><h2>Every day of {v}</h2><YearDays y={v} on={x => spendPick().set(x)} /></Card> : <Card cls={box()}><h2>Day by day</h2><MonthDays ym={v} picked={onlyDay.value} on={pickDay} /></Card>; }
+function Shops() { const q = money.value.period(at()).now; return q.shops.length ? <Card cls={box()}><h2>Most spent at</h2><div class="lines">{q.shops.slice(0, 5).map(s => <Line key={s.name} a={s.name} sub={s.n === 1 ? 'once' : `${s.n} times`} b={fmt(s.amt)} />)}</div></Card> : null; }
 const Subs = () => { const m = money.value; return <Card cls={wide.value ? 'pad16' : ''}>{wide.value ? <Head t="Subscriptions"><More on={add.sub}>Add</More></Head> : null}<div class="lines">{m.subs.map(s => <Line key={s.key} a={s.name} sub={`Next: ${weekday(s.next)} ${shortDay(s.next)}${s.every === 'year' ? ', once a year' : ''}`} {...amounts(s.amt, s.cur)} on={() => showSub(s)} />)}{m.subs.length ? <div class="line t13 mut"><span>{fmt(m.subMonth)} a month</span><span>{fmt(m.subYear)} a year</span></div> : <div class="line mut">Payments that repeat show up here by themselves after about three months of data.</div>}</div>{wide.value ? null : <Btn on={add.sub}><Icon n="plus" z={16} />Add a subscription</Btn>}</Card>; };
 const Need = () => { const l = money.value.uncategorised; return l.length ? <button type="button" class="note tap" onClick={() => showTx(l[0].id)}><span>{l.length} payment{l.length === 1 ? ' has' : 's have'} no category</span><span class="row g4 b">Sort {l.length === 1 ? 'it' : 'them'}<Icon n="fwd" z={14} /></span></button> : null; };
 export function Spending() {
-  const m = money.value, q = m.month(ym()), plus: [string, () => void] = ['Add a purchase', add.purchase], label = monthShift.value ? 'spent in the month' : 'spent so far', none = !m.txs.length;
-  if (none) return <><Top s="spending" plus={plus} /><Empty t="Your payments show up here after you import a CSV from George. Categories fill in by themselves."><Btn solid on={add.bank}>Import George CSV</Btn></Empty></>;
-  if (wide.value) return <><Top s="spending" plus={plus}><div style="width:240px"><Month /></div></Top><Cols c={[[1, 260, <Card cls="pad16"><span class="t13 mut">{label[0].toUpperCase() + label.slice(1)}</span><span class="fig"><Roll v={q.spent} /></span>{q.income > 0.5 ? <span class="t13 mut">{fmt(q.income)} came in</span> : null}<Cats inside /></Card>], [2, 380, <><Need /><Payments /></>], [1, 260, <Subs />]]} /></>;
+  const m = money.value, plus: [string, () => void] = ['Add a purchase', add.purchase], y = at().length === 4;
+  if (!m.txs.length) return <><Top s="spending" plus={plus} /><Empty t="Your payments show up here after you import a CSV from George. Categories fill in by themselves."><Btn solid on={add.bank}>Import George CSV</Btn></Empty></>;
+  if (wide.value) return <><Top s="spending" plus={plus}><PeriodBar p={spendPick()} /></Top><Need /><Cols c={y ? [[2, 420, <><Spent /><Days /></>], [1, 280, <><Where /><Shops /></>]] : [[1, 300, <><Spent /><Days /></>], [1, 270, <><Where /><Subs /></>], [1.2, 320, <Payments />]]} />{y ? <Payments /> : null}</>;
   const tab = spendTab.value;
-  return <><Top s="spending" plus={plus} /><Card><Month /><div class="row sb base"><span class="fig"><Roll v={q.spent} /></span><span class="t13 mut">{label}</span></div>{q.income > 0.5 ? <span class="t13 mut">{fmt(q.income)} came in</span> : null}</Card>
-    <Seg label="Show" items={[['tx', 'Payments'], ['cat', 'Categories'], ['sub', 'Subscriptions']]} value={tab} on={k => { spendTab.value = k; if (k !== 'tx') onlyCat.value = ''; }} /><div class="col g12 fade" key={tab}>{tab === 'tx' ? <><Need /><Payments /></> : tab === 'cat' ? <Cats /> : <Subs />}</div></>;
+  return <><Top s="spending" plus={plus} /><PeriodBar p={spendPick()} /><Seg label="Show" items={[['all', 'Overview'], ['tx', 'Payments'], ['sub', 'Subscriptions']]} value={tab} on={k => { spendTab.value = k; if (k !== 'tx') clear(); }} />
+    <div class="col g12 fade" key={tab}>{tab === 'tx' ? <><Need /><Payments /></> : tab === 'sub' ? <Subs /> : <><Spent /><Need /><Where /><Days /><Shops /></>}</div></>;
 }
 
 // ---- investments
@@ -105,17 +124,24 @@ export const Plan = () => wide.value ? <><Top s="plan" /><Cols c={[[2, 480, <For
 // ---- more
 export function MoreList() {
   const m = money.value, last = addMonths(monthOf(m.now), -1), row = (s: Screen, a: string, sub: string, n: 'recap' | 'docs' | 'accounts' | 'claude') => <button type="button" class="line tap" style="min-height:52px" onClick={() => go(s)}><Icon n={n} /><span class="grow col"><span class="t15 b">{a}</span><span class="t12 mut">{sub}</span></span><Icon n="fwd" z={16} /></button>;
-  return <><Top s="more" back="home" /><Card><div class="lines">{row('recap', 'Monthly recap', m.month(last).list.length ? `${monthName(last)} is ready` : 'Ready after your first full month', 'recap')}{row('docs', 'Documents', m.docs.length ? `${m.docs.length} saved` : 'Receipts, invoices, taxes', 'docs')}{row('accounts', 'Accounts and settings', m.todo.dataTo ? 'Bank data up to ' + shortDay(m.todo.dataTo) : 'Bank, Trading 212, sync', 'accounts')}{row('claude', 'Claude', m.settings.claude ? 'Can read your summary' : 'No access', 'claude')}</div></Card></>;
+  return <><Top s="more" back="home" /><Card><div class="lines">{row('recap', 'Recap', m.month(last).list.length ? `${monthName(last)} is ready, and every year` : 'Ready after your first full month', 'recap')}{row('docs', 'Documents', m.docs.length ? `${m.docs.length} saved` : 'Receipts, invoices, taxes', 'docs')}{row('accounts', 'Accounts and settings', m.todo.dataTo ? 'Bank data up to ' + shortDay(m.todo.dataTo) : 'Bank, Trading 212, sync', 'accounts')}{row('claude', 'Claude', m.settings.claude ? 'Can read your summary' : 'No access', 'claude')}</div></Card></>;
 }
 const Page = ({ children }: { children: ComponentChildren }) => <div class="col" style={{ maxWidth: wide.value ? '720px' : '', gap: wide.value ? '16px' : '12px' }}>{children}</div>;
+const recapPick = () => { const m = money.value, last = addMonths(monthOf(m.now), -1), first = monthOf(m.start); return { get: () => recapAt.value || (last < first ? monthOf(m.now) : last), set: (p: string) => { recapAt.value = p; }, first }; };
 export function Recap() {
-  const m = money.value, [k, setK] = useState(-1), y = addMonths(monthOf(m.now), k), p = addMonths(y, -1), q = m.month(y), b = m.month(p), a0 = monthEnd(p), c = m.changes(a0, monthEnd(y)), inv = c.rows.filter(r => r.go === 'invest' || /rate/i.test(r.name)).reduce((s, r) => s + r.amt, 0), pc = m.changes(monthEnd(addMonths(p, -1)), a0).rows.filter(r => r.go === 'invest' || /rate/i.test(r.name)).reduce((s, r) => s + r.amt, 0);
-  const first = monthOf(m.start), big = new Map<string, number>(); q.list.forEach(t => { if (t.spend > 0) big.set(t.name, (big.get(t.name) ?? 0) + t.spend); }); const top = [...big].sort((x, z) => z[1] - x[1]).slice(0, 5);
-  const nav = <div class="row sb"><button type="button" class="ib" aria-label="Previous month" disabled={y <= first} onClick={() => setK(k - 1)}><Icon n="back" /></button><span class="t15 b fade" key={y}>{monthTitle(y)}</span><button type="button" class="ib" aria-label="Next month" disabled={k >= -1} onClick={() => setK(k + 1)}><Icon n="fwd" /></button></div>;
-  const had = b.list.length > 0, grew = Math.abs(inv) < 1 ? '' : inv > 0 ? `, and your investments grew by ${fmt(inv)}` : `, and your investments fell by ${fmt(-inv)}`;
-  return <><Top s="recap" back="more" /><Page><Card cls="pad16">{nav}{y < first || !m.hasMoney || !q.list.length && Math.abs(c.total) < 1 ? <p class="mut">Nothing to recap for this month yet.</p> : <><div class="col g4"><span class="fig"><Roll v={c.total} sign /></span><p>You spent {fmt(q.spent)}{q.income > 0.5 ? `, got ${fmt(q.income)}` : ''}{grew}.</p></div>
-    {top.length ? <section><h2>Biggest payments</h2><div class="lines">{top.map(([n, v]) => <Line key={n} a={n} b={fmt(v)} />)}</div></section> : null}{q.cats.length ? <section><h2>Where it went</h2><div class="lines">{q.cats.slice(0, 5).map(x => { const o = b.cats.find(z => z.name === x.name)?.amt ?? 0; return <Line key={x.name} a={x.name} sub={had ? `${fmt(o)} in ${monthName(p)}` : undefined} b={fmt(x.amt)} />; })}</div></section> : null}
-    {had ? <section><h2>Compared with {monthName(p)}</h2><div class="lines"><Line a="Spending" sub={`${fmt(b.spent)} in ${monthName(p)}`} b={fmt(q.spent - b.spent, 'CZK', { sign: true })} />{Math.abs(inv) + Math.abs(pc) > 1 ? <Line a="Investments" sub={`${pc < 0 ? 'fell' : 'grew'} by ${fmt(Math.abs(pc))} in ${monthName(p)}`} b={fmt(inv - pc, 'CZK', { sign: true })} /> : null}</div></section> : null}</>}</Card></Page></>;
+  const m = money.value, pick = recapPick(), v = pick.get(), y = v.length === 4, p = m.period(v), q = p.now, b = p.before, first = m.start > p.first ? m.start : addDays(p.first, -1), end = p.end < m.now ? p.end : m.now, c = m.changes(first, end), full = titleOf(v);
+  const pc = y ? null : m.pace(v), usual = pc?.usual && pc.real.length ? pc.usual[pc.real.length - 1] : b?.spent ?? 0, k = usual > 0 && !p.empty ? q.spent / usual : 0, kind = !k ? full : k < 0.8 ? `${y ? 'A cheaper year' : 'A cheap month'}` : k > 1.25 ? `${y ? 'A pricier year' : 'An expensive month'}` : `A usual ${y ? 'year' : 'month'}`;
+  const quiet = p.empty ? 0 : p.days - [...q.days.values()].filter(x => x > 0.5).length, dear = [...q.days].sort((a, z) => z[1] - a[1])[0], often = [...q.shops].filter(s => s.n > 1).sort((a, z) => z.n - a.n)[0], open = (s: 'spending' | 'invest') => { if (s === 'spending') { spendAt.value = v; spendTab.value = 'all'; clear(); } go(s); };
+  const months = p.whole.map(x => ({ x, s: m.month(x).spent })).sort((a, z) => z.s - a.s);
+  const head = <Card cls="pad16"><div class="col g4"><h2 class="t20">{kind}</h2><p class="mut">{p.empty ? 'No bank payments here.' : <>You spent {fmt(q.spent)}{q.income > 0.5 ? ` and ${fmt(q.income)} came in` : ''}{p.open ? ' so far' : ''}.</>}</p></div>
+    <div class="ends" role="group" aria-label="Net worth"><div class="col"><span class="t12 mut">{shortDay(first)}</span><span class="t17 num">{fmt(m.netAt(first))}</span></div><Icon n="fwd" z={16} /><div class="col"><span class="t12 mut">{end === m.now ? 'Today' : shortDay(end)}</span><span class="t17 num">{fmt(m.netAt(end))}</span></div><div class="col right"><span class="t12 mut">Change</span><span class="t17 num"><Roll v={c.total} sign /></span></div></div>
+    {c.rows.length ? <Flow rows={c.rows} on={open} /> : null}</Card>;
+  const facts = p.empty ? null : <Card cls={box()}><h2>Worth knowing</h2><div class="tiles">{q.big ? <Tile a="Biggest payment" b={q.big.name} c={`${fmt(q.big.spend)}, ${shortDay(q.big.date)}`} on={() => showTx(q.big!.id)} /> : null}{often ? <Tile a="Paid most often" b={often.name} c={`${often.n} times, ${fmt(often.amt)}`} /> : null}
+    {y ? months.length > 1 ? <><Tile a="Most expensive month" b={monthName(months[0].x)} c={fmt(months[0].s)} on={() => pick.set(months[0].x)} /><Tile a="Cheapest month" b={monthName(months.at(-1)!.x)} c={fmt(months.at(-1)!.s)} on={() => pick.set(months.at(-1)!.x)} /></> : null : dear ? <Tile a="Most expensive day" b={`${weekday(dear[0])} ${shortDay(dear[0])}`} c={fmt(dear[1])} /> : null}<Tile a="Days without spending" b={String(quiet)} c={`of ${p.days}`} />{p.avg ? <Tile a="A month, on average" b={fmt(p.avg)} c="spent" /> : null}</div></Card>;
+  const cats = q.cats.length ? <Card cls={box()}><div class="col g2"><h2>Where it went</h2><span class="t12 mut">{b ? `Arrows compare with ${y ? p.prev : monthName(p.prev)}${p.open ? ', up to the same day' : ''}` : 'Share of all spending'}</span></div><CatList cats={q.cats} before={b?.cats} n={8} on={x => { spendAt.value = v; onlyDay.value = ''; onlyCat.value = x; spendTab.value = 'tx'; go('spending'); }} /></Card> : null;
+  const bars = y ? <Card cls={box()}><h2>In and out, month by month</h2><YearBars y={v} both on={x => pick.set(x)} h={wide.value ? 180 : 132} /></Card> : null;
+  if (!m.hasMoney) return <><Top s="recap" back="more" /><Empty t="Your first recap appears after you import a CSV from George or add an investment." /></>;
+  return wide.value ? <><Top s="recap"><PeriodBar p={pick} /></Top><Cols c={[[1.2, 420, <>{head}{bars}</>], [1, 340, <>{facts}{cats}</>]]} /></> : <><Top s="recap" back="more" /><PeriodBar p={pick} /><div class="col g12 fade" key={v}>{head}{facts}{bars}{cats}</div></>;
 }
 export function Docs() {
   const m = money.value, kinds: DocKind[] = ['Receipts', 'Invoices', 'Taxes', 'Important'];

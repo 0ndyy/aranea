@@ -1,5 +1,8 @@
 export const SPEND = ['Food', 'Home', 'Transport', 'Clothes', 'Fun', 'Travel', 'Health', 'School', 'Shopping', 'Subscriptions', 'Fees', 'Other'] as const;
 export const OWN = 'Own transfer', INVEST = 'To investments', INCOME = 'Income', NONE = 'No category';
+/** Chart colours. Six that people with colour blindness can tell apart side by side in this order, greys for the rest. */
+export const COLORS: Record<string, string> = { Food: '#4E93DB', Shopping: '#DE7440', Transport: '#2AA690', Home: '#CF8F2A', Fun: '#D65A92', Travel: '#8E7FE6', Subscriptions: '#C9CFD8', Clothes: '#9BA3AF', Health: '#C9CFD8', School: '#9BA3AF', Fees: '#747C89', Other: '#747C89', [NONE]: '#4E555F' };
+export const colorOf = (cat: string) => COLORS[cat] ?? '#747C89';
 export const PICKS = [...SPEND, OWN, INVEST];
 export const plain = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 const GENERIC = new Set(['karta', 'card', 'payment', 'prevod', 'uhrada', 'inkaso', 'vyber', 'bankomat', 'atm', 'transfer']);
