@@ -33,14 +33,14 @@ export const Chips = <K extends string>({ items, value, on }: { items: readonly 
 
 /** An amount whose digits roll to the new value. */
 export function Roll(p: Rolled) { return hidden.value ? <span class="dots">{p.pre}{fmt(p.v, p.cur)}</span> : <Digits {...p} />; }
-type Rolled = { v: number; cur?: string; sign?: boolean; pre?: string };
-function Digits({ v, cur = 'CZK', sign, pre = '' }: { v: number; cur?: string; sign?: boolean; pre?: string }) {
-  const ref = useRef<any>(null), first = useRef(true), c = CURRENCIES[cur] ?? { sym: cur, after: true, dp: 2 };
+type Rolled = { v: number; cur?: string; sign?: boolean; pre?: string; /** Show what's after the decimal point when there is something. */ exact?: boolean };
+function Digits({ v, cur = 'CZK', sign, pre = '', exact }: Rolled) {
+  const ref = useRef<any>(null), first = useRef(true), c0 = CURRENCIES[cur] ?? { sym: cur, after: true, dp: 2 }, c = exact && Math.abs(v % 1) > 0.004 ? { ...c0, dp: 2 } : c0;
   useLayoutEffect(() => { const e = ref.current; if (typeof e?.update !== 'function') return; const E = 'cubic-bezier(0.23,1,0.32,1)', r = Number(v.toFixed(c.dp));
     if (first.current) { e.transformTiming = { duration: 450, easing: E }; e.spinTiming = { duration: 450, easing: E }; e.opacityTiming = { duration: 220, easing: 'ease-out' }; first.current = false; }
     e.locales = c.after ? 'cs-CZ' : 'en-US'; e.format = { minimumFractionDigits: c.dp, maximumFractionDigits: c.dp, useGrouping: !!c.after };
-    e.numberPrefix = pre + (r < 0 ? MINUS : sign && r > 0 ? '+' : '') + (c.after ? '' : c.sym); e.numberSuffix = c.after ? '\u00a0' + c.sym : ''; e.update(Math.abs(r)); }, [v, cur, sign, pre]);
-  const F = 'number-flow' as any; return <F ref={ref} aria-label={pre + fmt(v, cur, { sign })} />;
+    e.numberPrefix = pre + (r < 0 ? MINUS : sign && r > 0 ? '+' : '') + (c.after ? '' : c.sym); e.numberSuffix = c.after ? '\u00a0' + c.sym : ''; e.update(Math.abs(r)); }, [v, cur, sign, pre, exact]);
+  const F = 'number-flow' as any; return <F ref={ref} aria-label={pre + fmt(v, cur, { sign, exact })} />;
 }
 
 export const Field = ({ l, children }: Kids & { l: string }) => <label class="f">{l}{children}</label>;
@@ -49,7 +49,7 @@ export const Text = ({ l, v, on, ph, type = 'text', auto }: { l: string; v: stri
 export function Amount({ l = 'Amount', v, on, ph = '40kc, 15eur, 120+45' }: { l?: string; v: string; on: (s: string) => void; ph?: string }) {
   const p = parseAmount(v, money.value.ratesNow);
   return <div class="col g8"><Field l={l}><input class="in amt" value={v} placeholder={hidden.value ? '40kc, 15eur, 120+45' : ph} autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck={false} enterkeyhint="done" onInput={e => on(e.currentTarget.value)} /></Field>
-    {p.ok ? <div class="row sb base" aria-live="polite"><span class="fig"><Roll v={p.amt} cur={p.cur} /></span>{p.cur !== 'CZK' ? <span class="mut num"><Roll v={money.value.czk(p.amt, p.cur)} pre={'\u2248 '} /></span> : null}</div> : p.empty ? null : <span class="t13 mut" role="status">{p.error}</span>}</div>;
+    {p.ok ? <div class="row sb base" aria-live="polite"><span class="fig"><Roll v={p.amt} cur={p.cur} exact /></span>{p.cur !== 'CZK' ? <span class="mut num"><Roll v={money.value.czk(p.amt, p.cur)} pre={'\u2248 '} /></span> : null}</div> : p.empty ? null : <span class="t13 mut" role="status">{p.error}</span>}</div>;
 }
 export const readAmount = (s: string) => { const p = parseAmount(s, money.value.ratesNow); return p.ok ? p : null; };
 /** How a saved amount looks when it's put back into a field. */

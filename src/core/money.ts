@@ -40,7 +40,7 @@ export function fmt(amt: number, cur = 'CZK', o: { sign?: boolean; exact?: boole
   const dp = o.exact && Math.abs(amt % 1) > 0.004 ? 2 : c.dp;
   const [i, d] = Math.abs(amt).toFixed(dp).split('.');
   const zero = Number(Math.abs(amt).toFixed(dp)) === 0;
-  const n = d ? `${group(i)}.${d}` : group(i);
+  const n = d ? `${group(i)}${cur === 'CZK' ? ',' : '.'}${d}` : group(i);
   const sign = zero ? '' : amt < 0 ? MINUS : o.sign ? '+' : '';
   return sign + (c.after ? n + NBSP + c.sym : c.sym + n);
 }
@@ -59,7 +59,7 @@ const parseNumber = (raw: string): number => {
 
 /** Reads what a person types: a sum, with a currency before or after any number. */
 export function parseAmount(text: string, rates: Rates, fallback = 'CZK'): Parsed | ParseFail {
-  const src = text.trim().toLowerCase().replace(/[−–]/g, '-').replace(/[×x](?=\s*\d)/g, '*').replace(/[÷:]/g, '/').replace(/,-+/g, '');
+  const src = text.trim().toLowerCase().replace(/[−–]/g, '-').replace(/[×x](?=\s*\d)/g, '*').replace(/[÷:]/g, '/').replace(/,-+/g, '').replace(/(\d)[.,](?=\s*($|[^\d\s]))/g, '$1'); // "500,-" and a comma that's still waiting for its digits
   if (!src) return { ok: false, empty: true, error: 'Type an amount' };
   type Tok = { k: 'n'; v: number } | { k: 'c'; v: string } | { k: 'o'; v: string };
   const toks: Tok[] = [];

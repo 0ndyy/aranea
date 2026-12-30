@@ -11,9 +11,9 @@ const R = { CZK: 1, EUR: 25, USD: 20, THB: 0.7 }, s = (x: string) => x.replace(/
 const p = (t: string) => { const r = parseAmount(t, R); return r.ok ? `${r.amt} ${r.cur}` : 'x ' + r.error; };
 describe('typed amounts', () => {
   it.each([['40kc', '40 CZK'], ['40czk', '40 CZK'], ['40 Kč', '40 CZK'], ['15eur', '15 EUR'], ['24usd', '24 USD'], ['55$', '55 USD'], ['$55', '55 USD'], ['21bht', '21 THB'], ['€12.50', '12.5 EUR'], ['120+45', '165 CZK'], ['400usd+50', '450 USD'], ['10eur + 50kc', '12 EUR'],
-    ['48+12.50 eur', '60.5 EUR'], ['1 200,50', '1200.5 CZK'], ['1.234,50 kč', '1234.5 CZK'], ['1,234.50 $', '1234.5 USD'], ['3*49', '147 CZK'], ['(10+5)*2 eur', '30 EUR'], ['100/4', '25 CZK'], ['120+', '120 CZK'], ['500,-', '500 CZK'], ['3 x 20', '60 CZK'], ['-20', '-20 CZK']])('%s', (a, b) => expect(p(a)).toBe(b));
+    ['48+12.50 eur', '60.5 EUR'], ['1 200,50', '1200.5 CZK'], ['1.234,50 kč', '1234.5 CZK'], ['1,234.50 $', '1234.5 USD'], ['3*49', '147 CZK'], ['(10+5)*2 eur', '30 EUR'], ['100/4', '25 CZK'], ['120+', '120 CZK'], ['500,-', '500 CZK'], ['3 x 20', '60 CZK'], ['-20', '-20 CZK'], ['1234,56', '1234.56 CZK'], ['1234.56', '1234.56 CZK'], ['1 234,56', '1234.56 CZK'], ['1 234.56 kč', '1234.56 CZK'], ['1\u00a0234,56 Kč', '1234.56 CZK'], ['12 345 678,9', '12345678.9 CZK'], ['0,5', '0.5 CZK'], ['1234,', '1234 CZK'], ['1234. kc', '1234 CZK'], ['10,5+1,25', '11.75 CZK']])('%s', (a, b) => expect(p(a)).toBe(b));
   it.each(['', 'abc', '40 foo', '5/0', '10 20eur 5'])('rejects "%s"', a => expect(parseAmount(a, R).ok).toBe(false));
-  it('shows symbols', () => { expect(s(fmt(-1200))).toBe('−1 200 Kč'); expect(fmt(24, 'USD')).toBe('$24.00'); expect(fmt(21, 'THB')).toBe('฿21.00'); expect(s(fmt(318000.4))).toBe('318 000 Kč'); expect(fmt(-0.2)).not.toContain('−'); expect(s(fmt(5, 'CZK', { sign: true }))).toBe('+5 Kč'); });
+  it('shows symbols', () => { expect(s(fmt(1234.56, 'CZK', { exact: true }))).toBe('1 234,56 Kč'); expect(s(fmt(-1200))).toBe('−1 200 Kč'); expect(fmt(24, 'USD')).toBe('$24.00'); expect(fmt(21, 'THB')).toBe('฿21.00'); expect(s(fmt(318000.4))).toBe('318 000 Kč'); expect(fmt(-0.2)).not.toContain('−'); expect(s(fmt(5, 'CZK', { sign: true }))).toBe('+5 Kč'); });
 });
 const demoSet = () => { const m: Recs = new Map(); merge(m, demo('2027-01-15')); return m; };
 describe('hidden amounts', () => {
