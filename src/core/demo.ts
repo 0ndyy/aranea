@@ -16,7 +16,7 @@ export function demo(now: Day): Rec[] {
     if (mo === 12) { tx('main', d(15), 'Alza dárky', -3900); tx('main', d(20), 'Dárek od babičky', 3000); }
     const move = mo === 8 ? -18000 : mo === 7 ? -12000 : 3500; tx('main', d(11), move > 0 ? 'Ze spoření' : 'Na spoření', move, { partner: '222222/0800' }); tx('sav', d(11), move > 0 ? 'Na běžný účet' : 'Z běžného účtu', -move, { partner: '111111/0800' });
     if (mo === 10 && i > -12) { tx('main', d(6), 'Alza notebook', -24000, { cat: 'Shopping' }); tx('main', d(5), 'Ze spoření', 21000, { partner: '222222/0800' }); tx('sav', d(5), 'Na běžný účet', -21000, { partner: '111111/0800' }); }
-    const sent = { hint: 'Nezatříděné výdaje|Tuzemská odchozí úhrada' }; if (mo % 2 === 0) tx('main', d(14), 'Petr Vzor', mo % 4 ? -150 : -320, { ...sent, partner: '333333/0300' });
+    const sent = { hint: 'Nezatříděné výdaje|Tuzemská odchozí úhrada' }; if (mo % 2 === 0) tx('main', d(14), 'Petr Vzor', mo % 4 ? -150 : -320, { ...sent, partner: '333333/0300' }); if (mo % 3 === 0) tx('main', d(19), 'Eva Vzorová', 250, { hint: 'Ostatní příjmy|Příchozí úhrada', partner: '555555/0300' });
     if (i >= -14) tx('main', d(15), 'Česká spořitelna - penzijní společnost', -500, { ...sent, partner: '444444/0800' });
     tx('sav', monthEnd(ym), 'Připsané úroky', between(180, 240));
   }

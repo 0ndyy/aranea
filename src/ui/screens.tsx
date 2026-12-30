@@ -2,7 +2,7 @@ import { useState } from 'preact/hooks';
 import type { ComponentChildren } from 'preact';
 import { fmt } from '../core/money.ts';
 import { addDays, addMonths, ago, dayOf, daysBetween, monthEnd, monthName, monthOf, shiftMonth, shortDay, shortMonth, weekday } from '../core/dates.ts';
-import { colorOf, NONE } from '../core/categories.ts';
+import { FRIENDS, NONE } from '../core/categories.ts';
 import type { HoldRow, T } from '../core/compute.ts';
 import type { DocKind, Risk } from '../core/model.ts';
 import { summary } from '../core/summary.ts';
@@ -93,6 +93,8 @@ function Where() {
   const v = at(), q = money.value.period(v).now; if (!q.cats.length) return null; const d = <Donut cats={q.cats} on={pickCat} picked={onlyCat.value} label={v.length === 4 ? 'All of ' + v : 'All together'} z={wide.value ? 184 : 190} />;
   return <Card cls={box()}><h2>Where it went</h2>{d}<CatList cats={q.cats} on={pickCat} picked={onlyCat.value} /></Card>;
 }
+/** Money between friends: what was sent counts as spending, what came back as money in. */
+function Friends() { const f = money.value.period(at()).now.friends, on = () => { if (onlyCat.value !== FRIENDS) pickCat(FRIENDS); }; return f.sent > 0.5 || f.got > 0.5 ? <Card cls={box()}><h2>Friends</h2><div class="tiles"><Tile a="You sent" b={fmt(f.sent)} on={on} /><Tile a="You got" b={<span class={f.got > 0.5 ? 'up' : ''}>{fmt(f.got)}</span>} on={on} /></div></Card> : null; }
 function Days() { const v = at(); return v.length === 4 ? <Card cls={box()}><h2>Every day of {v}</h2><YearDays y={v} on={x => spendPick().set(x)} /></Card> : <Card cls={box()}><h2>Day by day</h2><MonthDays ym={v} picked={onlyDay.value} on={pickDay} /></Card>; }
 function Shops() { const q = money.value.period(at()).now; return q.shops.length ? <Card cls={box()}><h2>Most spent at</h2><div class="lines">{q.shops.slice(0, 5).map(s => <Line key={s.name} a={s.name} sub={s.n === 1 ? 'once' : `${s.n} times`} b={fmt(s.amt)} />)}</div></Card> : null; }
 const Subs = () => { const m = money.value; return <Card cls={wide.value ? 'pad16' : ''}>{wide.value ? <Head t="Subscriptions"><More on={add.sub}>Add</More></Head> : null}<div class="lines">{m.subs.map(s => <Line key={s.key} a={s.name} sub={`Next: ${weekday(s.next)} ${shortDay(s.next)}${s.every === 'year' ? ', once a year' : ''}`} {...amounts(s.amt, s.cur)} on={() => showSub(s)} />)}{m.subs.length ? <div class="line t13 mut"><span>{fmt(m.subMonth)} a month</span><span>{fmt(m.subYear)} a year</span></div> : <div class="line mut">Payments that repeat show up here by themselves after about three months of data.</div>}</div>{wide.value ? null : <Btn on={add.sub}><Icon n="plus" z={16} />Add a subscription</Btn>}</Card>; };
@@ -100,10 +102,10 @@ const Need = () => { const l = money.value.uncategorised; return l.length ? <but
 export function Spending() {
   const m = money.value, plus: [string, () => void] = ['Add a purchase', add.purchase], y = at().length === 4;
   if (!m.txs.length) return <><Top s="spending" plus={plus} /><Empty t="Your payments show up here after you import a CSV from George. Categories fill in by themselves."><Btn solid on={add.bank}>Import George CSV</Btn></Empty></>;
-  if (wide.value) return <><Top s="spending" plus={plus}><PeriodBar p={spendPick()} /></Top><Need /><Cols c={y ? [[2, 420, <><Spent /><Days /></>], [1, 280, <><Where /><Shops /></>]] : [[1, 300, <><Spent /><Days /></>], [1, 270, <><Where /><Subs /></>], [1.2, 320, <Payments />]]} />{y ? <Payments /> : null}</>;
+  if (wide.value) return <><Top s="spending" plus={plus}><PeriodBar p={spendPick()} /></Top><Need /><Cols c={y ? [[2, 420, <><Spent /><Days /></>], [1, 280, <><Where /><Friends /><Shops /></>]] : [[1, 300, <><Spent /><Days /></>], [1, 270, <><Where /><Friends /><Subs /></>], [1.2, 320, <Payments />]]} />{y ? <Payments /> : null}</>;
   const tab = spendTab.value;
   return <><Top s="spending" plus={plus} /><div class="utabs" role="group" aria-label="Show">{([['all', 'Overview'], ['tx', 'Payments'], ['sub', 'Subscriptions']] as const).map(([k, l]) => <button type="button" key={k} aria-pressed={tab === k} onClick={() => { spendTab.value = k; if (k !== 'tx') clear(); }}>{l}</button>)}</div>{tab === 'sub' ? null : <PeriodBar p={spendPick()} />}
-    <div class="col g12 fade" key={tab}>{tab === 'tx' ? <><Need /><Payments /></> : tab === 'sub' ? <Subs /> : <><Spent /><Need /><Where /><Days /><Shops /></>}</div></>;
+    <div class="col g12 fade" key={tab}>{tab === 'tx' ? <><Need /><Payments /></> : tab === 'sub' ? <Subs /> : <><Spent /><Need /><Where /><Friends /><Days /><Shops /></>}</div></>;
 }
 
 // ---- investments

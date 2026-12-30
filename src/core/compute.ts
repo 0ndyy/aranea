@@ -1,7 +1,7 @@
 // Turns the saved records into everything the screens show. Nothing here changes any data.
 import { all, type Account, type Holding, type Recs, type Risk, type Tx, type Snap, type Invest, type Settings } from './model.ts';
 import { addDays, addMonths, daysBetween, monthEnd, monthOf, shiftMonth, shortDay, shortMonth, monthName, monthTitle, today as realToday, type Day } from './dates.ts';
-import { fromBank, guess, INCOME, INVEST, merchantKey, nameKey, NONE, OWN, PENSION, plain, toPerson } from './categories.ts';
+import { FRIENDS, fromBank, guess, INCOME, INVEST, merchantKey, nameKey, NONE, OWN, PENSION, plain, isPerson } from './categories.ts';
 import { accountKey, sameAccount } from './george.ts';
 import { CURRENCIES, FALLBACK_RATES, type Rates } from './money.ts';
 
@@ -41,12 +41,12 @@ export function compute(recs: Recs, now: Day = realToday()) {
   const ownIds = findOwn(raw, banks);
   const me = new Set(raw.filter(({ id, v }) => ownIds.has(id) || (v.hint && fromBank(v.hint) === OWN)).map(r => nameKey(r.v.name))); // the person's own name, so that money sent to themselves isn't "Friends"
   const txs: T[] = raw.map(({ id, v }) => {
-    const key = merchantKey(v.name), hint = v.hint ? fromBank(v.hint) : undefined, byAcc = v.partner ? rules.get(ruleKey(v.partner)) : undefined, first = guess(`${v.name} ${v.note ?? ''}`, v.amt), own = v.cat ? v.cat === OWN : byAcc ? byAcc === OWN : ownIds.has(id) || (hint === OWN && first !== PENSION);
-    const cat = own ? OWN : v.cat ?? byAcc ?? rules.get(key) ?? first ?? hint ?? (v.partner && toPerson(v.name, v.hint ?? '', v.amt) && !me.has(nameKey(v.name)) ? 'Friends' : NONE);
-    const isOwn = cat === OWN, invest = cat === INVEST, pension = cat === PENSION, k = czk(v.amt, v.cur, v.date), income = cat === INCOME ? k : 0;
+    const key = merchantKey(v.name), hint = v.hint ? fromBank(v.hint) : undefined, byAcc = v.partner ? rules.get(ruleKey(v.partner)) : undefined, first = guess(`${v.name} ${v.note ?? ''}`, v.amt, true), person = !!v.partner && isPerson(v.name, v.hint ?? '') && !me.has(nameKey(v.name)), own = v.cat ? v.cat === OWN : byAcc ? byAcc === OWN : ownIds.has(id) || (hint === OWN && first !== PENSION);
+    const cat = own ? OWN : v.cat ?? byAcc ?? rules.get(key) ?? first ?? (v.amt < 0 ? hint : undefined) ?? (person ? FRIENDS : v.amt > 0 ? INCOME : NONE);
+    const isOwn = cat === OWN, invest = cat === INVEST, pension = cat === PENSION, k = czk(v.amt, v.cur, v.date), income = cat === INCOME || (cat === FRIENDS && k > 0) ? k : 0;
     const to = isOwn && v.partner ? banks.find(b => b.id !== v.acc && sameAccount(b.v.number, v.partner)) : undefined; // both sides carry the person's own name, which says nothing
     return { id, acc: v.acc, date: v.date, amt: v.amt, cur: v.cur, czk: k, name: to ? `${v.amt < 0 ? 'To' : 'From'} ${to.v.name}` : v.name, note: v.note ?? '', partner: v.partner ?? '', orig: v.orig, cat, own: isOwn, invest, pension,
-      income, spend: isOwn || invest || pension || cat === INCOME ? 0 : -k, key, docs: docsOf.get(id) ?? [], noDoc: !!v.noDoc, typed: v.src === 'typed' };
+      income, spend: isOwn || invest || pension || cat === INCOME || income ? 0 : -k, key, docs: docsOf.get(id) ?? [], noDoc: !!v.noDoc, typed: v.src === 'typed' };
   });
   const firstTx = txs.at(-1)?.date;
 
@@ -125,7 +125,7 @@ export function compute(recs: Recs, now: Day = realToday()) {
   // ---- spending in any stretch of days
   const between = (from: Day, to: Day) => { const list = txs.filter(t => t.date >= from && t.date <= to), cats = new Map<string, number>(), days = new Map<Day, number>(), shops = new Map<string, { name: string; n: number; amt: number }>(); let big: T | undefined;
     for (const t of list) { if (!t.spend) continue; cats.set(t.cat, (cats.get(t.cat) ?? 0) + t.spend); days.set(t.date, (days.get(t.date) ?? 0) + t.spend); if (t.spend < 0) continue; if (!big || t.spend > big.spend) big = t; const s = shops.get(t.key) ?? { name: t.name, n: 0, amt: 0 }; s.n++; s.amt += t.spend; shops.set(t.key, s); }
-    return { list, days, big, shops: [...shops.values()].sort((a, b) => b.amt - a.amt), spent: sum(list, t => t.spend), income: sum(list, t => t.income), cats: [...cats].filter(c => c[1] > 0.5).sort((a, b) => b[1] - a[1]).map(([name, amt]) => ({ name, amt })) }; };
+    return { list, days, big, shops: [...shops.values()].sort((a, b) => b.amt - a.amt), spent: sum(list, t => t.spend), income: sum(list, t => t.income), friends: { sent: cats.get(FRIENDS) ?? 0, got: sum(list, t => t.cat === FRIENDS ? t.income : 0) }, cats: [...cats].filter(c => c[1] > 0.5).sort((a, b) => b[1] - a[1]).map(([name, amt]) => ({ name, amt })) }; };
   const month = (ym: string) => between(ym + '-01', monthEnd(ym));
   /** The last day the payments are known for: the newest import or a newer typed purchase. */
   const known = [firstTx ?? '', txs[0]?.date ?? '', ...banks.map(b => b.v.dataTo ?? '')].sort().at(-1)!, knownTo = known && known < now ? known : now;

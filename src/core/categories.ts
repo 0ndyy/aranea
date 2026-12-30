@@ -1,5 +1,5 @@
 export const SPEND = ['Food', 'Home', 'Transport', 'Clothes', 'Fun', 'Travel', 'Health', 'School', 'Shopping', 'Subscriptions', 'Friends', 'Fees', 'Other'] as const;
-export const OWN = 'Own transfer', INVEST = 'To investments', PENSION = 'Pension savings', INCOME = 'Income', NONE = 'No category';
+export const OWN = 'Own transfer', INVEST = 'To investments', PENSION = 'Pension savings', INCOME = 'Income', FRIENDS = 'Friends', NONE = 'No category';
 /** Chart colours, kept calm. Seven that people with colour blindness can tell apart side by side in this order, greys for the rest. */
 export const COLORS: Record<string, string> = { Shopping: '#CA7D64', Travel: '#9A88D1', Transport: '#3EA892', Home: '#B99343', Fun: '#BC7399', Food: '#639CD6', Friends: '#739E51', Subscriptions: '#C9CFD8', Clothes: '#9BA3AF', Health: '#C9CFD8', School: '#9BA3AF', Fees: '#747C89', Other: '#747C89', [NONE]: '#747C89', [INCOME]: '#7FC4A3', [INVEST]: '#5BB0A0', [PENSION]: '#9A88D1', [OWN]: '#7A828E' };
 export const colorOf = (cat: string) => COLORS[cat] ?? '#747C89';
@@ -28,11 +28,11 @@ const GUESS: [string, RegExp][] = [
   ['Fees', /poplat|uroky z|dan z urok|\bfee\b/],
   [INCOME, /\burok|pripsane uroky|interest|vyplat|mzda|stipend|payroll|salary/],
 ];
-/** A first guess from the name. The person's own choices (rules) always win over it. */
-export function guess(text: string, amt: number): string | undefined {
+/** A first guess from the name. `sure` leaves out "anything that came in is income". The person's own choices (rules) always win over it. */
+export function guess(text: string, amt: number, sure = false): string | undefined {
   const t = plain(text);
   for (const [cat, re] of GUESS) if (re.test(t) && (cat !== INCOME || amt > 0)) return cat;
-  return amt > 0 ? INCOME : undefined;
+  return amt > 0 && !sure ? INCOME : undefined;
 }
 
 const BANK: [string, RegExp][] = [
@@ -45,5 +45,5 @@ export const fromBank = (hint: string) => { const [cat, type = ''] = plain(hint)
 
 const FIRM = /\b(s\.? ?r\.? ?o|a\.? ?s|spol|z\.? ?s|v\.? ?o\.? ?s|gmbh|ltd|inc|nadac\w*|urad\w*|fond\w*|obec|mest\w*|klub\w*|skol\w*|univerzit\w*|fakult\w*|kolej\w*|bank\w*|pojist\w*|sporiteln\w*|druzstv\w*|spolecn\w*|sdruzen\w*|ministerstv\w*|financn\w*|sprav\w*|ucet|uctu|platb\w*|uhrad\w*|najem\w*|energi\w*|servis\w*|shop|store|cz|group|praha|brno)\b/;
 export const nameKey = (name: string) => plain(name).split(/[\s,]+/).filter(Boolean).sort().join(' ');
-/** Money sent from the account to somebody with a first name and a surname, not to a shop or a company. */
-export const toPerson = (name: string, hint: string, amt: number) => { const type = plain(hint).split('|')[1] ?? ''; return amt < 0 && /uhrad|prevod|platba na/.test(type) && !/kart|inkas|poplat/.test(type) && /^\p{L}[\p{L}'.-]+(,? \p{L}[\p{L}'.-]+){1,2}$/u.test(name.trim()) && !FIRM.test(plain(name)); };
+/** Money sent to or received from somebody with a first name and a surname, not a shop or a company. */
+export const isPerson = (name: string, hint: string) => { const type = plain(hint).split('|')[1] ?? ''; return /uhrad|prevod|platba na/.test(type) && !/kart|inkas|poplat/.test(type) && /^\p{L}[\p{L}'.-]+(,? \p{L}[\p{L}'.-]+){1,2}$/u.test(name.trim()) && !FIRM.test(plain(name)); };
