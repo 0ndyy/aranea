@@ -22,12 +22,14 @@ export function github(r: Remote, f: typeof fetch = (...a) => fetch(...a)) {
       for (let i = 0; ; i++) try { await call(`/contents/${path.split('/').map(encodeURIComponent).join('/')}`, { method: 'PUT', body: JSON.stringify({ message: 'Sync', content: b64(data), ...(sha ? { sha } : {}) }) }); return; }
       catch (e) { if (!(e instanceof SyncError) || e.status !== 409 || i >= 4) throw e; await new Promise(z => setTimeout(z, 300 * 2 ** i + Math.random() * 300)); }
     },
-    /** Replaces many small files with one, in a single step, so no moment exists where data is missing. */
-    squash: async (add: { path: string; data: Uint8Array }, remove: string[]) => {
+    /** Adds and removes many files in a single step, so no moment exists where data is missing. Fails when someone else wrote meanwhile. */
+    swap: async (build: (list: Map<string, string>) => Promise<{ add: { path: string; data: Uint8Array }[]; remove: string[] }>) => {
       const branch = (await (await call('')).json()).default_branch as string, head = (await (await call(`/git/ref/heads/${branch}`)).json()).object.sha as string, base = (await (await call(`/git/commits/${head}`)).json()).tree.sha as string;
+      const j = await (await call(`/git/trees/${base}?recursive=1`)).json() as { tree: { path: string; sha: string; type: string }[] }, list = new Map(j.tree.filter(t => t.type === 'blob').map(t => [t.path, t.sha]));
       const post = async (p: string, body: unknown) => (await (await call(p, { method: 'POST', body: JSON.stringify(body) })).json()).sha as string;
-      const blob = await post('/git/blobs', { content: b64(add.data), encoding: 'base64' });
-      const tree = await post('/git/trees', { base_tree: base, tree: [{ path: add.path, mode: '100644', type: 'blob', sha: blob }, ...remove.map(path => ({ path, mode: '100644', type: 'blob', sha: null }))] });
+      const { add, remove } = await build(list), put: { path: string; sha: string }[] = []; for (const f of add) put.push({ path: f.path, sha: await post('/git/blobs', { content: b64(f.data), encoding: 'base64' }) });
+      const row = (path: string, sha: string | null) => ({ path, mode: '100644', type: 'blob', sha });
+      const tree = await post('/git/trees', { base_tree: base, tree: [...put.map(f => row(f.path, f.sha)), ...remove.filter(x => list.has(x) && !put.some(f => f.path === x)).map(x => row(x, null))] });
       const commit = await post('/git/commits', { message: 'Tidy up', tree, parents: [head] });
       await call(`/git/refs/heads/${branch}`, { method: 'PATCH', body: JSON.stringify({ sha: commit, force: false }) });
     },

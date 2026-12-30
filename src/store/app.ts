@@ -9,15 +9,15 @@ import { CURRENCIES } from '../core/money.ts';
 import * as db from './db.ts';
 import * as C from './crypto.ts';
 import { github, SyncError, type Remote } from './github.ts';
-import { keyFile, keyFileOk, publicFile, publicOk, readKeyFile, sync, type PublicKeys, type SyncState } from './sync.ts';
+import { keyFile, keyFileOk, pack, unpack, publicFile, publicOk, readKeyFile, sync, type PublicKeys, type SyncState } from './sync.ts';
 
 interface Meta { dev: string; pass: string; recovery: string; passkey?: { id: string; data: string } }
-interface Private { remote?: Remote; state: SyncState; keysChanged?: boolean; job?: { sign: string; verify: string } }
+interface Private { remote?: Remote; state: SyncState; keysChanged?: boolean; job?: { sign: string; verify: string }; /** Public keys this setup used before. They must never come back. */ retired?: string[] }
 export type Phase = 'loading' | 'welcome' | 'locked' | 'open';
 export const phase = signal<Phase>('loading'), isDemo = signal(false), hasPasskey = signal(false);
 export const recs = signal<Recs>(new Map()), now = signal(today());
 export const money = computed(() => compute(recs.value, now.value));
-export const syncing = signal<{ on: boolean; busy: boolean; error: string; last: number; bad: number; repo: string }>({ on: false, busy: false, error: '', last: 0, bad: 0, repo: '' });
+export const syncing = signal<{ on: boolean; busy: boolean; error: string; last: number; bad: number; repo: string; /** The keys were changed on another device, and this one needs the new passphrase. */ newKeys?: boolean }>({ on: false, busy: false, error: '', last: 0, bad: 0, repo: '' });
 export const jobKeys = signal<{ sign: string; verify: string } | null>(null);
 
 let meta: Meta | undefined, secrets: C.Secrets | undefined, priv: Private = { state: { seen: {}, pending: [], files: [] } }, clock = 0;
@@ -62,14 +62,19 @@ export async function changePass(pass: string) { meta = { ...meta!, pass: await 
 export async function changeRecovery(code: string) { meta = { ...meta!, recovery: await C.wrap(secrets!, C.tidyCode(code)) }; priv.keysChanged = true; await db.put({ meta }); await persist(); later(); }
 export async function eraseDevice() { await queue; await db.wipe(); location.reload(); }
 
-/** A second device: gets the locked keys from GitHub and opens them with the passphrase or recovery code. */
-export async function join(remote: Remote, text: string) {
-  const gh = github(remote); await gh.info(); const list = await gh.list(), at = async (p: string) => { const sha = list.get(p); if (!sha) throw new Error("There's no Aranea data in this repository yet. Connect your first device to it, then try again."); return gh.read(sha); };
+/** Opens the locked keys on GitHub with the passphrase or recovery code, and checks that all three files belong together. */
+async function remoteKeys(gh: ReturnType<typeof github>, text: string) {
+  await gh.info(); const list = await gh.list(), at = async (p: string) => { const sha = list.get(p); if (!sha) throw new Error("There's no Aranea data in this repository yet. Connect your first device to it, then try again."); return gh.read(sha); };
   const pass = readKeyFile(await at('keys/pass.age')), recovery = readKeyFile(await at('keys/recovery.age')), pub: PublicKeys = JSON.parse(C.toText(await at('keys/public.json')));
   const s = await attempt({ pass: pass.data, recovery: recovery.data }, text);
   if (!await publicOk(pub, s) || !await keyFileOk('keys/pass.age', pass, s) || !await keyFileOk('keys/recovery.age', recovery, s)) throw new Error('The key files in this repository were changed by someone else. Stop and check your GitHub account.');
-  meta = { dev: C.b64(crypto.getRandomValues(new Uint8Array(6))).replace(/[+/]/g, '0'), pass: pass.data, recovery: recovery.data };
-  priv = { remote, state: { seen: {}, pending: [], files: [] }, job: pub.job ? { sign: '', verify: pub.job } : undefined };
+  return { s, pass: pass.data, recovery: recovery.data, job: pub.job };
+}
+/** A second device: gets the locked keys from GitHub and opens them with the passphrase or recovery code. */
+export async function join(remote: Remote, text: string) {
+  const { s, ...k } = await remoteKeys(github(remote), text);
+  meta = { dev: C.b64(crypto.getRandomValues(new Uint8Array(6))).replace(/[+/]/g, '0'), pass: k.pass, recovery: k.recovery };
+  priv = { remote, state: { seen: {}, pending: [], files: [] }, job: k.job ? { sign: '', verify: k.job } : undefined };
   secrets = s; void navigator.storage?.persist?.(); await db.put({ meta, priv: await lockJson(priv), data: undefined }); await enter(s);
 }
 
@@ -103,15 +108,57 @@ export async function connect(remote: Remote) {
 }
 /** Sends the locked keys the first time and after a change, and picks up a passphrase changed on another device. */
 async function shareKeys(s: C.Secrets) {
-  const gh = github(priv.remote!), list = await gh.list(), send = !!priv.keysChanged, mine = { pass: meta!.pass, recovery: meta!.recovery };
+  const gh = github(priv.remote!), list = await gh.list(), pubSha = list.get('keys/public.json');
+  if (pubSha && pubSha !== priv.state.seen['keys/public.json']) { const p: PublicKeys = JSON.parse(C.toText(await gh.read(pubSha)));
+    if (priv.retired?.includes(p.recipient) || (p.recipient === s.recipient && !await publicOk(p, s))) throw new SyncError('The key files on GitHub were changed by someone else. Nothing was sent. Check who can reach your GitHub account.');
+    if (p.recipient !== s.recipient) { syncing.value = { ...syncing.value, newKeys: true }; throw new SyncError("New keys were made on another device, so this one needs the new passphrase. If that wasn't you, check who can reach your GitHub account."); }
+    priv.state.seen['keys/public.json'] = pubSha; }
+  const send = !!priv.keysChanged, mine = { pass: meta!.pass, recovery: meta!.recovery };
   for (const k of ['pass', 'recovery'] as const) { const path = `keys/${k}.age`, sha = list.get(path);
     if (!sha || send) await gh.write(path, await keyFile(path, mine[k], s.sign), sha);
     else { const f = readKeyFile(await gh.read(sha)), ok = f.data !== meta![k] && await keyFileOk(path, f, s);
       // a passphrase changed here while this was reading must win over the older one on GitHub
       if (ok && !priv.keysChanged) { meta = { ...meta!, [k]: f.data }; await db.put({ meta }); } } }
-  if (!list.has('keys/public.json')) await gh.write('keys/public.json', await publicFile(s.recipient, priv.job?.verify, s.sign));
+  if (!pubSha) await gh.write('keys/public.json', await publicFile(s.recipient, priv.job?.verify, s.sign));
   // forgotten only once it's really sent, and not if it changed again meanwhile
   if (send && meta!.pass === mine.pass && meta!.recovery === mine.recovery) { priv.keysChanged = false; await persist(); }
+}
+/** Moves everything on this device under other keys in one step. Runs in the save queue, so nothing is written with the old key afterwards. */
+const relock = (s: C.Secrets, locked: { pass: string; recovery: string }, change: (p: Private) => Private) => inOrder(async () => {
+  const from = await localKey(), to = await C.localKeyOf(s), out: Record<string, unknown> = {}, js = async (x: unknown) => C.lockBytes(C.utf8(JSON.stringify(x)), to);
+  for (const k of (await db.keys()).filter(k => k.startsWith('file:'))) out[k] = await C.lockBytes(await C.unlockBytes((await db.get<Uint8Array>(k))!, from), to);
+  const p = change(priv), m: Meta = { dev: meta!.dev, ...locked }; // the fingerprint copy held the old keys, so it goes
+  await db.put({ ...out, data: await js([...recs.value.values()]), priv: await js(p), meta: m });
+  secrets = s; meta = m; priv = p; hasPasskey.value = false; jobKeys.value = p.job ?? null;
+});
+/** Runs one thing while no sync can. */
+async function alone<T>(f: () => Promise<T>): Promise<T> { while (running) await running; clearTimeout(timer); const r = f(); running = r.then(() => {}, () => {}).then(() => { running = null; }); return r; }
+/**
+ * New keys, a new passphrase and a new recovery code. GitHub is changed first, in one step: if this device stops halfway,
+ * it simply asks for the new passphrase at the next sync, like any other device.
+ */
+export async function newKeys(pass: string, code: string) {
+  if (priv.remote) { await syncNow(); await syncNow(); if (syncing.value.error) throw new Error('Everything has to be synced first. ' + syncing.value.error); }
+  await alone(async () => {
+    const old = secrets!, s = await C.newSecrets(), locked = { pass: await C.wrap(s, C.tidyPass(pass)), recovery: await C.wrap(s, C.tidyCode(code)) }, sent = recs.value;
+    if (priv.remote) { const gh = github(priv.remote); await gh.swap(async list => {
+      const logs = [...list.keys()].filter(p => /^(ops|base|daily)\//.test(p)), add: { path: string; data: Uint8Array }[] = [];
+      for (const p of logs) if (priv.state.seen[p] !== list.get(p) && await unpack(p, await gh.read(list.get(p)!), old, priv.job?.verify)) throw new Error('Another device just saved something. Try again.');
+      if (priv.state.files.length) throw new Error('A document is still waiting to sync. Try again in a moment.');
+      for (const p of list.keys()) if (p.startsWith('files/')) { const f = await C.open(await gh.read(list.get(p)!), old.identity).catch(() => null); if (f) add.push({ path: p, data: await C.seal(f, s.recipient) }); }
+      const base = `base/${Date.now()}-${meta!.dev}.json`;
+      add.push({ path: base, data: await pack(base, [...sent.values()], s) }, { path: 'keys/pass.age', data: await keyFile('keys/pass.age', locked.pass, s.sign) }, { path: 'keys/recovery.age', data: await keyFile('keys/recovery.age', locked.recovery, s.sign) }, { path: 'keys/public.json', data: await publicFile(s.recipient, priv.job?.verify, s.sign) });
+      return { add, remove: logs };
+    }); }
+    await relock(s, locked, p => ({ ...p, keysChanged: false, retired: [...p.retired ?? [], old.recipient], state: { ...p.state, seen: {}, pending: [...recs.value].filter(([id, r]) => sent.get(id) !== r).map(([id]) => id) } }));
+  });
+  await syncNow();
+}
+/** This device takes the keys another one made. Everything it holds is offered again, so nothing saved meanwhile is lost. */
+export async function takeKeys(text: string) {
+  await alone(async () => { const k = await remoteKeys(github(priv.remote!), text); if (priv.retired?.includes(k.s.recipient)) throw new Error('These are old keys. Use the newest passphrase.'); const old = secrets!.recipient;
+    await relock(k.s, { pass: k.pass, recovery: k.recovery }, p => ({ ...p, keysChanged: false, retired: [...p.retired ?? [], old], job: k.job === p.job?.verify ? p.job : k.job ? { sign: '', verify: k.job } : undefined, state: { ...p.state, seen: {}, pending: [...recs.value.keys()] } })); });
+  syncing.value = { ...syncing.value, newKeys: false, error: '' }; await syncNow();
 }
 export async function disconnect() { clearTimeout(timer); await running?.catch(() => {}); priv.remote = undefined; await persist(); syncing.value = { ...syncing.value, on: false, repo: '', error: '' }; }
 let running: Promise<void> | null = null, next: Promise<void> | null = null, timer: ReturnType<typeof setTimeout> | undefined;

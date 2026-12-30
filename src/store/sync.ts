@@ -52,6 +52,6 @@ export async function sync(gh: GitHub, p: Port): Promise<Result> {
   if (p.summary !== undefined) { const old = list.get('summary.json'); const same = old && p.summary && toText(await gh.read(old)) === p.summary; if (!same && (p.summary || old)) await gh.write('summary.json', utf8(p.summary ?? '{"off":true}'), old); }
   // many small files become one now and then
   const small = fresh.length ? [] : [...list.keys()].filter(x => /^(ops|base|daily)\//.test(x) && st.seen[x]);
-  if (small.length > SQUASH_AT && !bad.length && !st.pending.length) { const path = `base/${Date.now()}-${p.dev}.json`; try { await gh.squash({ path, data: await pack(path, [...p.recs.values()], p.secrets) }, small); } catch { /* another device was writing; next time */ } }
+  if (small.length > SQUASH_AT && !bad.length && !st.pending.length) { const path = `base/${Date.now()}-${p.dev}.json`; try { const data = await pack(path, [...p.recs.values()], p.secrets); await gh.swap(async () => ({ add: [{ path, data }], remove: small })); } catch { /* another device was writing; next time */ } }
   return { got, sent, bad };
 }

@@ -19,6 +19,7 @@ Preact 11, TypeScript, Vite. No server. English text, Czech crowns as the main c
 ## How data works
 - One record is `{id, t, u, by, del?, v}`. The newest `u` wins. Store what the person typed or imported and derive the rest in `compute()`.
 - Synced files are age-encrypted, and signed with Ed25519 together with their path. The daily job has its own signing key that may only write `snap` and `rate` records.
+- `newKeys()` replaces all keys: GitHub changes first in one commit (`swap`), then this device. Other devices notice that `keys/public.json` holds another key, send nothing and ask for the new passphrase (`takeKeys`). The daily job keeps its own key.
 - Changing the record or file format needs a migration: devices already hold data.
 - George files: one file is one account (the real header is `REAL` in `tests/core.test.ts`: `… vlastníka` columns are the own account, `Název protiúčtu` is the shop or person). A file is matched to a saved account by number, by payments already here or by its name (`matchAccount`). George's transaction ID decides what is already imported (`compareTxs`).
 

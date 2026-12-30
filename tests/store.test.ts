@@ -16,8 +16,16 @@ class Repo { files = new Map<string, Uint8Array>(); private = true; fail = 0; wr
     if (p === '') return json({ private: this.private, default_branch: 'main', permissions: { push: true } });
     if (p === '/git/trees/HEAD') return this.files.size ? json({ tree: [...this.files].map(([path, b]) => ({ path, type: 'blob', sha: this.sha(b) })) }) : json({}, 409);
     if (p.startsWith('/git/blobs/')) { const f = [...this.files.values()].find(b => this.sha(b) === p.slice(11)); return f ? new Response(f as Uint8Array<ArrayBuffer>) : json({}, 404); }
-    if (p.startsWith('/contents/') && init.method === 'PUT') { const b = JSON.parse(init.body), k = p.slice(10), old = this.files.get(k); if (old && b.sha !== this.sha(old)) return json({}, 409); this.files.set(k, C.unb64(b.content)); this.writes++; return json({}, 201); }
+    if (p.startsWith('/contents/') && init.method === 'PUT') { const b = JSON.parse(init.body), k = p.slice(10), old = this.files.get(k); if (old && b.sha !== this.sha(old)) return json({}, 409); this.files.set(k, C.unb64(b.content)); this.head++; this.writes++; return json({}, 201); }
+    // the plumbing behind one-step changes: a commit is a full copy of the files
+    if (p === '/git/ref/heads/main') return json({ object: { sha: 'c' + this.head } }); if (p.startsWith('/git/commits/')) return json({ tree: { sha: 't' } }); if (p === '/git/trees/t') return json({ tree: [...this.files].map(([path, b]) => ({ path, type: 'blob', sha: this.sha(b) })) });
+    const b = init.body ? JSON.parse(init.body) : {}, id = () => 'x' + ++this.n;
+    if (p === '/git/blobs') { const d = C.unb64(b.content); this.loose.set(this.sha(d), d); return json({ sha: this.sha(d) }, 201); }
+    if (p === '/git/trees') { const f = new Map(this.files), k = id(); for (const t of b.tree) t.sha ? f.set(t.path, this.loose.get(t.sha)!) : f.delete(t.path); this.trees.set(k, f); return json({ sha: k }, 201); }
+    if (p === '/git/commits') { const k = id(); this.trees.set(k, this.trees.get(b.tree)!); this.parents.set(k, b.parents[0]); return json({ sha: k }, 201); }
+    if (p === '/git/refs/heads/main') { if (this.dropPatch || this.parents.get(b.sha) !== 'c' + this.head) return json({}, 422); this.files = this.trees.get(b.sha)!; this.head++; if (this.lostAnswer) { this.lostAnswer = false; throw new TypeError('network'); } return json({}); }
     return json({}, 404); };
+  head = 0; n = 0; loose = new Map<string, Uint8Array>(); trees = new Map<string, Map<string, Uint8Array>>(); parents = new Map<string, string>(); dropPatch = false; lostAnswer = false;
 }
 let repo: Repo; const remote = { repo: 'me/data', token: 't' };
 const device = async () => { vi.resetModules(); const { IDBFactory } = await import('fake-indexeddb'); (globalThis as any).indexedDB = new IDBFactory(); const d = await import('../src/store/app.ts'); used.push(d); return d; };
@@ -68,6 +76,29 @@ describe('two devices', () => {
     await a.patch('settings', 'settings', { claude: true }); await a.syncNow(); expect(JSON.parse(C.toText(repo.files.get('summary.json')!)).netWorth).toBeTruthy(); const w = repo.writes; await a.syncNow(); expect(repo.writes).toBe(w);
     await a.patch('settings', 'settings', { claude: false }); await a.syncNow(); expect(C.toText(repo.files.get('summary.json')!)).toBe('{"off":true}');
   }, 60000);
+});
+describe('new keys', () => {
+  const NEW = 'fresh words nobody ever heard before', wait = () => new Promise(r => setTimeout(r, 20));
+  const pair = async () => { const a = await device(); await a.boot(); await a.create(PASS, C.newRecovery()); await a.save([thing('thing:1', 'Laptop')]); await a.connect(remote); const f = await a.saveFile(new File(['receipt'], 'r.pdf', { type: 'application/pdf' })); await a.syncNow(); await a.syncNow(); const dbA = indexedDB; const b = await device(); await b.boot(); await b.join(remote, PASS); await b.syncNow(); return { a, b, f, dbA, dbB: indexedDB }; };
+  it('locks everything again, and the other device follows without losing its changes', async () => {
+    const { a, b, f, dbA } = await pair(), code = C.newRecovery(), before = JSON.parse(C.toText(repo.files.get('keys/public.json')!)).recipient, oldFile = repo.files.get('files/' + f.id)!, oldPass = JSON.parse(C.toText(repo.files.get('keys/pass.age')!)).data, old = await C.unwrap(oldPass, PASS), job = a.jobKeys.value!.sign;
+    await a.newKeys(NEW, code); expect(a.syncing.value).toMatchObject({ error: '', bad: 0 }); expect(a.jobKeys.value!.sign).toBe(job);
+    const pub = JSON.parse(C.toText(repo.files.get('keys/public.json')!)); expect(pub.recipient).not.toBe(before); expect(repo.files.get('files/' + f.id)).not.toEqual(oldFile); expect([...repo.files.keys()].filter(k => /^(ops|daily)/.test(k))).toEqual([]);
+    for (const [k, v] of repo.files) if (/^(base|files)/.test(k)) await expect(C.open(k.startsWith('files') ? v : C.unb64(JSON.parse(C.toText(v)).data), old.identity), k).rejects.toThrow(); // the old key opens nothing that is there now
+    (globalThis as any).indexedDB = dbA; a.lock(); await wait(); await expect(a.unlock(PASS)).rejects.toThrow(); await a.unlock(NEW); expect(a.recs.value.has('thing:1')).toBe(true); expect(await (await a.readFile(f.id, 'application/pdf')).text()).toBe('receipt'); a.lock(); await wait(); await a.unlock(code);
+    const n = repo.files.size; await b.save([thing('thing:2', 'Bike')]); await b.syncNow(); expect(b.syncing.value.newKeys).toBe(true); expect(repo.files.size).toBe(n); // sends nothing with the old keys
+    await expect(b.takeKeys(PASS)).rejects.toThrow("doesn't fit"); await b.takeKeys(NEW); expect(b.syncing.value).toMatchObject({ error: '', newKeys: false }); await a.syncNow(); expect(a.recs.value.has('thing:2')).toBe(true); expect(await (await b.readFile(f.id, 'application/pdf')).text()).toBe('receipt'); b.lock(); await wait(); await b.unlock(NEW);
+    // the old key file put back by someone is refused
+    repo.files.set('keys/public.json', C.utf8(JSON.stringify({ ...pub, recipient: before }))); await a.syncNow(); expect(a.syncing.value.error).toMatch(/someone else/); expect(a.syncing.value.newKeys).toBeFalsy();
+  }, 120000);
+  it('a stop halfway loses nothing', async () => {
+    const { a, dbA } = await pair(); (globalThis as any).indexedDB = dbA; repo.dropPatch = true; const files = new Map(repo.files); await expect(a.newKeys(NEW, C.newRecovery())).rejects.toThrow(); expect(repo.files).toEqual(files); repo.dropPatch = false; a.lock(); await wait(); await a.unlock(PASS); await a.syncNow(); expect(a.syncing.value.error).toBe('');
+    repo.lostAnswer = true; await expect(a.newKeys(NEW, C.newRecovery())).rejects.toThrow(); a.lock(); await wait(); await a.unlock(PASS); await a.save([thing('thing:9', 'Late')]); await a.syncNow(); expect(a.syncing.value.newKeys).toBe(true); await a.takeKeys(NEW); expect(a.syncing.value.error).toBe(''); expect(a.recs.value.has('thing:1') && a.recs.value.has('thing:9')).toBe(true);
+  }, 120000);
+  it('works without GitHub, and the daily job goes on with its own key', async () => {
+    const a = await device(); await a.boot(); await a.create(PASS, C.newRecovery()); await a.save([thing('thing:1', 'Laptop')]); await a.newKeys(NEW, C.newRecovery()); await a.connect(remote); const { recipient } = JSON.parse(C.toText(repo.files.get('keys/public.json')!)), path = 'daily/2027-01-05.json';
+    repo.files.set(path, C.utf8(await jobLock(path, [{ id: 'rate:2027-01-05', t: 'rate', u: 1, by: 'job', v: { date: '2027-01-05', rates: { EUR: 25 }, src: 'ECB' } }], recipient, a.jobKeys.value!.sign))); await a.syncNow(); expect(a.syncing.value).toMatchObject({ error: '', bad: 0 }); expect(a.recs.value.has('rate:2027-01-05')).toBe(true); a.lock(); await wait(); await a.unlock(NEW); expect(a.recs.value.has('thing:1')).toBe(true);
+  }, 90000);
 });
 describe('safety', () => {
   it('stops syncing when the data repository becomes public', async () => { const a = await device(); await a.boot(); await a.create(PASS, C.newRecovery()); await a.connect(remote); const n = repo.files.size; repo.private = false; await a.save([{ t: 'thing', id: 'thing:x', v: { name: 'X', cur: 'CZK', amt: 1, date: '2027-01-01' } }]); await a.syncNow(); expect(a.syncing.value.error).toMatch(/public/); expect(repo.files.size).toBe(n); repo.private = true; await a.syncNow(); expect(a.syncing.value.error).toBe(''); expect(repo.files.size).toBeGreaterThan(n); }, 60000);
