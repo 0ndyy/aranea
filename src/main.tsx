@@ -34,5 +34,9 @@ function App() {
   if (p === 'loading') return null; if (p === 'welcome') return <Welcome />; if (p === 'locked') return <Locked />;
   return isDemo.value ? <div class="shell"><div class="demo"><span>Made-up numbers</span><button type="button" onClick={endDemo}>Leave</button></div><Open /></div> : <Open />;
 }
-render(<App />, document.getElementById('app')!); void boot(); watch(); watchShake();
-if ('serviceWorker' in navigator && import.meta.env.PROD && (location.protocol === 'https:' || location.hostname === 'localhost')) addEventListener('load', () => void navigator.serviceWorker.register('./sw.js'));
+// Another page could show Aranea inside itself and trick a person into pressing things, so it only opens on its own.
+if (window.top !== window.self) render(<p style="padding:24px">Aranea only opens in its own window. <a href={location.href} target="_blank" rel="noopener noreferrer">Open it</a></p>, document.getElementById('app')!);
+else { render(<App />, document.getElementById('app')!); void boot(); watch(); watchShake(); }
+// The page only lets a script address through this one rule, and it knows one address.
+const workerUrl = (): string => { const t = (window as any).trustedTypes; return t ? t.createPolicy('aranea', { createScriptURL: () => './sw.js' }).createScriptURL('') : './sw.js'; };
+if (window.top === window.self && 'serviceWorker' in navigator && import.meta.env.PROD && (location.protocol === 'https:' || location.hostname === 'localhost')) addEventListener('load', () => void navigator.serviceWorker.register(workerUrl()));

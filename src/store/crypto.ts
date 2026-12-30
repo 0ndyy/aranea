@@ -24,6 +24,8 @@ const ABC = 'ABCDEFGHJKMNPQRSTVWXYZ23456789';
 export const newRecovery = () => Array.from({ length: 6 }, () => Array.from({ length: 5 }, () => ABC[pick(ABC.length)]).join('')).join('-');
 /** Forgives extra spaces and capitals, which phone keyboards like to add. */
 export const tidyPass = (s: string) => s.trim().toLowerCase().replace(/\s+/g, ' ');
+/** Why a passphrase someone made up is too easy to guess, or an empty text when it's fine. The locked keys also lie on GitHub, so this is what protects them there. */
+export function weakPass(s: string): string { const t = tidyPass(s); return t.length < 14 ? 'Use at least 14 characters' : new Set(t.replace(/\s/g, '')).size < 8 || /^(.{1,7}?)\1+.{0,6}$/.test(t) ? 'Too much repeats in it' : /^\d+$/.test(t.replace(/\W/g, '')) ? 'Numbers alone are easy to guess' : ''; }
 export const tidyCode = (s: string) => s.toUpperCase().replace(/[^A-Z0-9]/g, '');
 
 export async function wrap(s: Secrets, secret: string, logN = 17): Promise<string> { const e = new Encrypter(); e.setScryptWorkFactor(logN); e.setPassphrase(secret); return b64(await e.encrypt(JSON.stringify(s))); }

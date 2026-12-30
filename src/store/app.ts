@@ -85,11 +85,13 @@ export const patch = <K extends keyof Kinds>(t: K, id: string, v: Partial<Kinds[
 export const newId = (t: string) => `${t}:${C.b64(crypto.getRandomValues(new Uint8Array(9))).replace(/[+/]/g, '0')}`;
 export async function saveFile(f: File) { const id = newId('f').slice(2); if (!isDemo.value) { const raw = new Uint8Array(await f.arrayBuffer()); await db.put({ ['file:' + id]: await C.lockBytes(raw, await localKey()) }); priv.state.files.push(id); await persist(); } else demoFiles.set(id, f); return { id, name: f.name, type: f.type, size: f.size }; }
 const demoFiles = new Map<string, Blob>();
+/** Only pictures and PDFs keep their type. A web page saved as a document must never be able to run as part of the app. */
+const safeType = (t: string) => /^(image\/(jpeg|png|webp|gif|heic|heif|avif)|application\/pdf)$/.test(t) ? t : 'application/octet-stream';
 export async function readFile(id: string, type: string): Promise<Blob> {
   if (isDemo.value) { const f = demoFiles.get(id); if (f) return f; throw new Error('No file in the made-up data.'); }
-  const l = await db.get<Uint8Array>('file:' + id); if (l) return new Blob([await C.unlockBytes(l, await localKey()) as Uint8Array<ArrayBuffer>], { type });
+  const l = await db.get<Uint8Array>('file:' + id); if (l) return new Blob([await C.unlockBytes(l, await localKey()) as Uint8Array<ArrayBuffer>], { type: safeType(type) });
   if (!priv.remote) throw new Error("This file isn't on this device."); const gh = github(priv.remote), sha = (await gh.list()).get('files/' + id); if (!sha) throw new Error("This file hasn't synced from your other device yet.");
-  const raw = await C.open(await gh.read(sha), secrets!.identity); await db.put({ ['file:' + id]: await C.lockBytes(raw, await localKey()) }); return new Blob([raw as Uint8Array<ArrayBuffer>], { type });
+  const raw = await C.open(await gh.read(sha), secrets!.identity); await db.put({ ['file:' + id]: await C.lockBytes(raw, await localKey()) }); return new Blob([raw as Uint8Array<ArrayBuffer>], { type: safeType(type) });
 }
 
 // ---- sync
@@ -101,12 +103,15 @@ export async function connect(remote: Remote) {
 }
 /** Sends the locked keys the first time and after a change, and picks up a passphrase changed on another device. */
 async function shareKeys(s: C.Secrets) {
-  const gh = github(priv.remote!), list = await gh.list(), send = !!priv.keysChanged; priv.keysChanged = false; // a change made while this runs sets it again
-  try { for (const k of ['pass', 'recovery'] as const) { const path = `keys/${k}.age`, sha = list.get(path);
-    if (!sha || send) await gh.write(path, await keyFile(path, meta![k], s.sign), sha);
-    else if (sha !== priv.state.seen[path]) { const f = readKeyFile(await gh.read(sha)); if (f.data !== meta![k] && await keyFileOk(path, f, s)) { meta = { ...meta!, [k]: f.data }; await db.put({ meta }); } } }
+  const gh = github(priv.remote!), list = await gh.list(), send = !!priv.keysChanged, mine = { pass: meta!.pass, recovery: meta!.recovery };
+  for (const k of ['pass', 'recovery'] as const) { const path = `keys/${k}.age`, sha = list.get(path);
+    if (!sha || send) await gh.write(path, await keyFile(path, mine[k], s.sign), sha);
+    else { const f = readKeyFile(await gh.read(sha)), ok = f.data !== meta![k] && await keyFileOk(path, f, s);
+      // a passphrase changed here while this was reading must win over the older one on GitHub
+      if (ok && !priv.keysChanged) { meta = { ...meta!, [k]: f.data }; await db.put({ meta }); } } }
   if (!list.has('keys/public.json')) await gh.write('keys/public.json', await publicFile(s.recipient, priv.job?.verify, s.sign));
-  } catch (e) { if (send) priv.keysChanged = true; throw e; }
+  // forgotten only once it's really sent, and not if it changed again meanwhile
+  if (send && meta!.pass === mine.pass && meta!.recovery === mine.recovery) { priv.keysChanged = false; await persist(); }
 }
 export async function disconnect() { clearTimeout(timer); await running?.catch(() => {}); priv.remote = undefined; await persist(); syncing.value = { ...syncing.value, on: false, repo: '', error: '' }; }
 let running: Promise<void> | null = null, next: Promise<void> | null = null, timer: ReturnType<typeof setTimeout> | undefined;
@@ -115,6 +120,7 @@ export function syncNow(): Promise<void> {
   if (!priv.remote || !secrets || isDemo.value) return Promise.resolve(); if (running) return next ??= running.then(() => { next = null; return syncNow(); }); // one more round for changes made meanwhile
   syncing.value = { ...syncing.value, busy: true }; const s = secrets;
   running = (async () => { try {
+    if (!(await github(priv.remote!).info()).private) throw new SyncError('Your data repository is public. Nothing was sent. Make it private in its GitHub settings, then sync again.');
     await shareKeys(s);
     const res = await sync(github(priv.remote!), { get recs() { return recs.value; }, secrets: s, dev: meta!.dev, job: priv.job?.verify, state: priv.state,
       apply: async l => { if (!secrets) throw new SyncError(''); const m = new Map(recs.value); if (merge(m, l).length) { clock = Math.max(clock, ...l.map(r => Math.min(r.u, Date.now() + 864e5))); recs.value = m; } }, save: async () => { if (secrets) await persist(); }, readFile: async id => { const l = await db.get<Uint8Array>('file:' + id); return l && C.unlockBytes(l, await C.localKeyOf(s)); },

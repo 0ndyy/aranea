@@ -20,14 +20,14 @@ const NAMES: Record<Field, string[]> = {
   name: ['nazev protiuctu', 'nazev protistrany', 'partner name', 'jmeno protistrany', 'nazev partnera', 'protistrana', 'partner', 'prijemce/platce', 'nazev'],
   place: ['misto pouziti karty', 'misto platby', 'misto transakce', 'nazev obchodnika', 'obchodnik', 'merchant name', 'merchant'],
   order: ['nazev prikazu/souhlasu', 'nazev prikazu', 'nazev souhlasu'],
-  ownName: ['nazev vlastniho uctu', 'nazev meho uctu', 'own account name'],
-  // In George's export these two describe the other side of the payment, although they sound like the person's own account.
-  acct: ['cislo uctu', 'iban', 'ucet', 'account number'], acctName: ['nazev uctu', 'account name'],
-  partner: ['cislo protiuctu', 'protiucet', 'iban protiuctu', 'partner iban', 'partner account number', 'iban protistrany', 'cislo uctu protistrany', 'ucet protistrany', 'protiucet iban'],
+  ownName: ['nazev uctu vlastnika', 'nazev vlastniho uctu', 'nazev meho uctu', 'own account name'],
+  // Not said whose account it is. ownSide() decides.
+  acct: ['cislo uctu', 'ucet', 'account number'], acctName: ['nazev uctu', 'account name'],
+  partner: ['cislo protiuctu', 'protiucet', 'iban protiuctu', 'partner iban', 'partner account number', 'iban protistrany', 'cislo uctu protistrany', 'ucet protistrany', 'protiucet iban', 'iban'],
   note: ['zprava pro prijemce', 'message for recipient', 'popis', 'booking details', 'note', 'description', 'zprava', 'reference', 'booking info', 'informace k platbe'],
   noteMe: ['zprava pro me', 'message for me'], memo: ['poznamka', 'vlastni poznamka', 'my note'], type: ['typ transakce', 'typ platby', 'transaction type'], cat: ['kategorie', 'category'],
   id: ['id transakce', 'identifikace transakce', 'transaction id'],
-  own: ['vlastni cislo uctu', 'cislo vlastniho uctu', 'own account number', 'own iban', 'vlastni ucet'],
+  own: ['cislo uctu vlastnika', 'vlastni cislo uctu', 'cislo vlastniho uctu', 'own account number', 'own iban', 'vlastni ucet'],
   origAmt: ['puvodni castka', 'castka v puvodni mene', 'original amount', 'castka platby', 'castka v cizi mene'],
   origCur: ['puvodni mena', 'original currency', 'mena platby', 'cizi mena'],
 };
@@ -113,7 +113,7 @@ export const KINDS = ['Main account', 'Savings account', 'Building savings'] as 
 /** A first guess at what to call a new account, from the file's name and what's in it. The person can change it. */
 export function accountName(g: Group): string {
   const n = plain(`${g.file} ${g.ownName}`), rows = g.files.flat(), has = (re: RegExp) => rows.filter(r => re.test(plain(`${r.name} ${r.note} ${r.hint ?? ''}`))).length;
-  if (/staveb/.test(n) || has(/statni podpor|stavebni spor/)) return KINDS[2]; if (/spori|savings/.test(n)) return KINDS[1]; if (/bezn|osobni/.test(n)) return KINDS[0];
+  if (/staveb/.test(n) || has(/statni podpor|stavebni spor/)) return KINDS[2]; if (/spori|savings/.test(n)) return KINDS[1]; if (/bezn|osobni/.test(n) || plain(g.ownName) === 'ucet') return KINDS[0];
   return has(/\bkart(a|ou|y)\b|\bcard\b/) > 1 || rows.length > 40 ? KINDS[0] : has(/\burok/) ? KINDS[1] : '';
 }
 /** What stays the same in a file's name from one export to the next. */

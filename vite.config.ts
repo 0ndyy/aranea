@@ -1,5 +1,4 @@
 import { defineConfig, type Plugin } from 'vite';
-import preact from '@preact/preset-vite';
 import { createHash } from 'node:crypto';
 
 /** Writes sw.js, which keeps the app itself on the device so it opens without internet. Data is never cached by it. */
@@ -12,4 +11,4 @@ self.addEventListener('fetch',e=>{const u=new URL(e.request.url);if(e.request.me
 if(e.request.mode==='navigate')e.respondWith(fetch(e.request).then(r=>{if(r.ok){const c=r.clone();e.waitUntil(caches.open(C).then(x=>x.put('./',c)))}return r}).catch(()=>caches.match('./')));
 else e.respondWith(caches.match(e.request).then(r=>r||fetch(e.request)))});` });
 } });
-export default defineConfig({ base: './', plugins: [preact(), offline()], build: { target: 'es2022', modulePreload: { polyfill: false }, assetsInlineLimit: 0 } });
+export default defineConfig({ base: './', plugins: [offline()], oxc: { jsx: { runtime: 'automatic', importSource: 'preact' } }, build: { target: 'es2022', modulePreload: { polyfill: false }, assetsInlineLimit: 0 } });

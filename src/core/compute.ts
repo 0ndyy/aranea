@@ -42,7 +42,8 @@ export function compute(recs: Recs, now: Day = realToday()) {
     const key = merchantKey(v.name), hint = v.hint ? fromBank(v.hint) : undefined, own = v.cat ? v.cat === OWN : ownIds.has(id) || hint === OWN;
     const cat = own ? OWN : v.cat ?? rules.get(key) ?? guess(`${v.name} ${v.note ?? ''}`, v.amt) ?? hint ?? NONE;
     const isOwn = cat === OWN, invest = cat === INVEST, k = czk(v.amt, v.cur, v.date), income = !isOwn && !invest && cat === INCOME ? k : 0;
-    return { id, acc: v.acc, date: v.date, amt: v.amt, cur: v.cur, czk: k, name: v.name, note: v.note ?? '', partner: v.partner ?? '', orig: v.orig, cat, own: isOwn, invest,
+    const to = isOwn && v.partner ? banks.find(b => b.id !== v.acc && sameAccount(b.v.number, v.partner)) : undefined; // both sides carry the person's own name, which says nothing
+    return { id, acc: v.acc, date: v.date, amt: v.amt, cur: v.cur, czk: k, name: to ? `${v.amt < 0 ? 'To' : 'From'} ${to.v.name}` : v.name, note: v.note ?? '', partner: v.partner ?? '', orig: v.orig, cat, own: isOwn, invest,
       income, spend: isOwn || invest || cat === INCOME ? 0 : -k, key, docs: docsOf.get(id) ?? [], noDoc: !!v.noDoc, typed: v.src === 'typed' };
   });
   const firstTx = txs.at(-1)?.date;

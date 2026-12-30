@@ -1,7 +1,7 @@
 import { useState } from 'preact/hooks';
 import { signal } from '@preact/signals';
 import { addPasskey, changePass, changeRecovery, connect, disconnect, eraseDevice, hasPasskey, isDemo, jobKeys, lock, money, patch, removePasskey, save, syncing, syncNow } from '../store/app.ts';
-import { canPasskey, newPassphrase, newRecovery } from '../store/crypto.ts';
+import { canPasskey, newPassphrase, newRecovery, weakPass } from '../store/crypto.ts';
 import { Btn, Card, Danger, Go, Head, Line, Seg, Text } from './bits.tsx';
 import { closeSheet, openSheet, say } from './nav.ts';
 
@@ -30,7 +30,7 @@ export function SyncCard() {
   return <Card cls="pad16"><Head t="Sync"><span class="t13 mut">{s.busy ? 'Syncing' : s.error ? 'Not synced' : s.last ? 'Synced at ' + new Date(s.last).toLocaleTimeString('cs-CZ', { hour: '2-digit', minute: '2-digit' }) : 'On'}</span></Head>{s.error ? <p class="bad" role="alert">{s.error}</p> : null}{s.bad ? <p class="bad">{s.bad} file{s.bad === 1 ? " wasn't" : "s weren't"} written by your devices, so Aranea ignored {s.bad === 1 ? 'it' : 'them'}. If you didn't touch the repository, check who can reach your GitHub account.</p> : null}
     <div class="lines"><Line plain a="Storage" b={s.repo} /></div><div class="row wrap g8"><Btn disabled={s.busy} on={() => void syncNow()}>Sync now</Btn>{m.brokers.some(b => m.snapDate(b.id)) ? null : <Btn on={() => openSheet('Connect Trading 212', () => <Broker />)}>Connect Trading 212</Btn>}<Danger t="Disconnect" sure="Tap again, data stays here" on={() => void disconnect()} /></div></Card>;
 }
-function NewPass() { const [p, setP] = useState(newPassphrase()), [own, setOwn] = useState(false), ok = p.trim().length >= 14; return <>{own ? <Text l="New passphrase, at least 14 characters" v={p} on={setP} type="text" auto="new-password" /> : <div class="code">{p}</div>}<div class="row wrap g8"><Btn on={() => { setP(newPassphrase()); setOwn(false); }}>Different words</Btn><Btn on={() => { setOwn(true); setP(''); }}>Type my own</Btn></div><p class="t13 mut">Write it down before you save. Your other devices take the new one at their next sync.</p><Go t="I wrote it down, use it" busy="Locking" disabled={!ok} on={async () => { await changePass(p); closeSheet(); say('Passphrase changed'); }} /></>; }
+function NewPass() { const [p, setP] = useState(newPassphrase()), [own, setOwn] = useState(false), weak = weakPass(p), ok = !weak; return <>{own ? <><Text l="New passphrase, at least 14 characters" v={p} on={setP} type="text" auto="new-password" />{p && weak ? <p class="t13 mut" role="status">{weak}</p> : null}</> : <div class="code">{p}</div>}<div class="row wrap g8"><Btn on={() => { setP(newPassphrase()); setOwn(false); }}>Different words</Btn><Btn on={() => { setOwn(true); setP(''); }}>Type my own</Btn></div><p class="t13 mut">Write it down before you save. Your other devices take the new one at their next sync.</p><Go t="I wrote it down, use it" busy="Locking" disabled={!ok} on={async () => { await changePass(p); closeSheet(); say('Passphrase changed'); }} /></>; }
 function NewCode() { const [c] = useState(newRecovery()); return <><p>Write this on paper. It replaces the old code.</p><div class="code mono">{c}</div><Go t="I wrote it down, use it" busy="Locking" on={async () => { await changeRecovery(c); closeSheet(); say('Recovery code changed'); }} /></>; }
 export function Security() {
   const m = money.value; if (isDemo.value) return null; const [e, setE] = useState('');

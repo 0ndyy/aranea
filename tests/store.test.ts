@@ -48,6 +48,10 @@ describe('two devices', () => {
     // a passphrase changed on one device reaches the other
     await a.changePass('new pass words here'); await a.syncNow(); await b.syncNow(); b.lock(); await new Promise(r => setTimeout(r, 20)); await b.unlock('new pass words here'); expect(b.phase.value).toBe('open');
   }, 60000);
+  it('a passphrase changed in the middle of a sync is never undone', async () => {
+    const a = await device(); await a.boot(); await a.create(PASS, C.newRecovery()); await a.connect(remote);
+    for (const wait of [0, 2, 5, 10, 20]) { const run = a.syncNow(); await new Promise(r => setTimeout(r, wait)); const p = 'changed while syncing ' + wait; await a.changePass(p); await run; await a.syncNow(); a.lock(); await new Promise(r => setTimeout(r, 20)); await expect(a.unlock(PASS)).rejects.toThrow(); await a.unlock(p); }
+  }, 90000);
   it('ignores altered, moved and forged files', async () => {
     const a = await device(); await a.boot(); await a.create(PASS, C.newRecovery()); await a.save([thing('thing:1', 'Real')]); await a.connect(remote);
     const [k, f] = [...repo.files].find(([k]) => k.startsWith('ops/'))!; repo.files.set('ops/9-evil-x.json', f); const j = JSON.parse(C.toText(f)); j.data = j.data.slice(0, -8) + 'AAAAAAA='; repo.files.set('ops/8-evil-y.json', C.utf8(JSON.stringify(j))); void k;
@@ -64,6 +68,11 @@ describe('two devices', () => {
     await a.patch('settings', 'settings', { claude: true }); await a.syncNow(); expect(JSON.parse(C.toText(repo.files.get('summary.json')!)).netWorth).toBeTruthy(); const w = repo.writes; await a.syncNow(); expect(repo.writes).toBe(w);
     await a.patch('settings', 'settings', { claude: false }); await a.syncNow(); expect(C.toText(repo.files.get('summary.json')!)).toBe('{"off":true}');
   }, 60000);
+});
+describe('safety', () => {
+  it('stops syncing when the data repository becomes public', async () => { const a = await device(); await a.boot(); await a.create(PASS, C.newRecovery()); await a.connect(remote); const n = repo.files.size; repo.private = false; await a.save([{ t: 'thing', id: 'thing:x', v: { name: 'X', cur: 'CZK', amt: 1, date: '2027-01-01' } }]); await a.syncNow(); expect(a.syncing.value.error).toMatch(/public/); expect(repo.files.size).toBe(n); repo.private = true; await a.syncNow(); expect(a.syncing.value.error).toBe(''); expect(repo.files.size).toBeGreaterThan(n); }, 60000);
+  it('a saved web page can never run as part of the app', async () => { const a = await device(); await a.boot(); await a.create(PASS, C.newRecovery()); const f = await a.saveFile(new File(['<script>1</script>'], 'x.html', { type: 'text/html' })); expect((await a.readFile(f.id, 'text/html')).type).toBe('application/octet-stream'); expect((await a.readFile(f.id, 'image/svg+xml')).type).toBe('application/octet-stream'); expect((await a.readFile(f.id, 'application/pdf')).type).toBe('application/pdf'); }, 60000);
+  it('refuses easy passphrases, never its own', () => { for (const x of ['short', 'aaaaaaaaaaaaaaaa', 'abcabcabcabcabcabc', '12345678901234567890', 'heslo heslo heslo heslo']) expect(C.weakPass(x), x).not.toBe(''); for (let i = 0; i < 300; i++) expect(C.weakPass(C.newPassphrase())).toBe(''); expect(C.weakPass('zelená žába skáče přes plot')).toBe(''); });
 });
 describe('daily job', () => {
   const answers: Record<string, unknown> = { '/api/v0/equity/account/summary': { currency: 'EUR', cash: { availableToTrade: 10, inPies: 5, reservedForOrders: 0 }, totalValue: 115 }, '/api/v0/equity/positions': [{ quantity: 2, currentPrice: 9, instrument: { ticker: 'VWCEd_EQ', name: 'Vanguard', currency: 'EUR' }, walletImpact: { currency: 'EUR', currentValue: 100, totalCost: 80 } }], '/v1/latest': { date: '2027-01-04', rates: { EUR: 0.04 } } };
