@@ -20,6 +20,7 @@ Preact 11, TypeScript, Vite. No server. English text, Czech crowns as the main c
 - One record is `{id, t, u, by, del?, v}`. The newest `u` wins. Store what the person typed or imported and derive the rest in `compute()`.
 - Synced files are age-encrypted, and signed with Ed25519 together with their path. The daily job has its own signing key that may only write `snap` and `rate` records.
 - Changing the record or file format needs a migration: devices already hold data.
+- George files: columns are found by name (`NAMES` in `george.ts`), one import can hold several files and accounts, and accounts are recognised by number. George's transaction ID decides what is already imported (`compareTxs`).
 
 ## Traps
 - Preact 11 doesn't add `px` to numbers in `style`. Write `h + 'px'`.

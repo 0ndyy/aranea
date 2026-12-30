@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { fmt, parseAmount } from '../src/core/money.ts';
-import { readFile, readNumber, sameAccount, toTxs } from '../src/core/george.ts';
+import { accountId, accountName, compareTxs, groupRows, joinTxs, readFile, readNumber, sameAccount, toTxs } from '../src/core/george.ts';
 import { readDate, shiftMonth, weekday } from '../src/core/dates.ts';
 import { compute } from '../src/core/compute.ts';
 import { demo } from '../src/core/demo.ts';
 import { merge, type Kinds, type Rec, type Recs } from '../src/core/model.ts';
-import { merchantKey } from '../src/core/categories.ts';
+import { fromBank, merchantKey, OWN } from '../src/core/categories.ts';
 import { summary } from '../src/core/summary.ts';
 const R = { CZK: 1, EUR: 25, USD: 20, THB: 0.7 }, s = (x: string) => x.replace(/\u00a0/g, ' ');
 const p = (t: string) => { const r = parseAmount(t, R); return r.ok ? `${r.amt} ${r.cur}` : 'x ' + r.error; };
@@ -28,6 +28,28 @@ describe('George files', () => {
   it('explains wrong files', () => { for (const h of ['%PDF-1.7', 'PK\x03\x04', '']) expect(readFile(bytes(h)).ok).toBe(false); });
   it('gives overlapping exports the same ids, and keeps real duplicates', () => { const row = (d: string) => ({ date: d, amt: -29, cur: 'CZK', name: 'Automat', partner: '', note: '', own: '' }); const a = toTxs([row('2027-01-01'), row('2027-01-01'), row('2027-01-02')], 'm', 1), b = toTxs([row('2027-01-02'), row('2027-01-03')], 'm', 2); expect(new Set(a.map(x => x.id)).size).toBe(3); expect(b[0].id).toBe(a[2].id); });
   it('numbers and accounts', () => { expect(readNumber('-1 234,50 CZK')).toBe(-1234.5); expect(readNumber('1,234.50')).toBe(1234.5); expect(readNumber('')).toBe(null); expect(sameAccount('CZ6508000000192000145399', '19-2000145399/0800')).toBe(true); expect(sameAccount('1/0800', '2/0800')).toBe(false); });
+  // every column George offers, in its own order; all values are made up
+  const ALL = 'Název účtu,Číslo účtu,Datum zaúčtování,Protiúčet,Částka,Měna,Konstantní symbol,Specifický symbol,Variabilní symbol,Typ transakce,Zpráva pro mě,Adresa plátce,Zpráva pro příjemce,Adresa příjemce,Poznámka,Kategorie,ID transakce,Číslo karty,Místo použití karty,Název investičního nástroje,Reference platby,Virtuální číslo karty,Název zařízení,Název příkazu/souhlasu'.split(',');
+  const george = (rows: Record<string, string>[], cols = ALL) => bytes([cols, ...rows.map(r => cols.map(c => r[c] ?? ''))].map(l => l.map(x => `"${x}"`).join(',')).join('\n'));
+  const U = { 'Název účtu': 'Osobní účet', 'Číslo účtu': '111111111/0800', 'Měna': 'CZK' }, S = { 'Název účtu': 'Spořicí účet', 'Číslo účtu': '222222222/0800', 'Měna': 'CZK' }, B = { 'Název účtu': 'Stavební spoření', 'Číslo účtu': '333333333/7950', 'Měna': 'CZK' }, D = 'Datum zaúčtování';
+  const card = { ...U, [D]: '14.01.2027', 'Částka': '-312,50', 'Typ transakce': 'Nákup kartou', 'ID transakce': 'T1', 'Místo použití karty': 'ALBERT 0512 PRAHA', 'Číslo karty': '4471', 'Název zařízení': 'Pixel', 'Reference platby': 'X9' };
+  const toSav = { ...U, [D]: '13.01.2027', 'Protiúčet': '222222222/0800', 'Částka': '-1 000,00', 'Zpráva pro mě': 'na horší časy', 'Poznámka': 'leden', 'ID transakce': 'T2' }, fromMain = { ...S, [D]: '13.01.2027', 'Protiúčet': '111111111/0800', 'Částka': '1 000,00', 'ID transakce': 'T3' };
+  const friend = { ...U, [D]: '12.01.2027', 'Protiúčet': 'Jan Novotný, 19-2000145399/0800', 'Částka': '200,00', 'Zpráva pro mě': 'pizza', 'Zpráva pro příjemce': 'pizza', 'ID transakce': 'T4' }, build = { ...B, [D]: '02.01.2027', 'Protiúčet': '111111111/0800', 'Částka': '500,00', 'ID transakce': 'T5' };
+  const rowsOf = (b: Uint8Array) => { const r = readFile(b); if (!r.ok) throw r; return r.rows; };
+  it('reads every column George offers, and never shows the own account as the shop', () => { const r = rowsOf(george([card, toSav, friend]));
+    expect(r.map(x => x.name)).toEqual(['ALBERT 0512 PRAHA', 'na horší časy', 'Jan Novotný']); expect(r[1]).toMatchObject({ partner: '222222222/0800', note: 'na horší časy · leden', own: '111111111/0800', id: 'T2' }); expect(r[2]).toMatchObject({ partner: '19-2000145399/0800', note: 'pizza' }); });
+  it('sorts one file for all, or one file each, into the same accounts', () => { const one = groupRows([rowsOf(george([card, fromMain, toSav, build]))]), each = groupRows([[card, toSav], [fromMain], [build]].map(l => rowsOf(george(l))));
+    for (const g of [one, each]) { expect(g.map(x => accountName(x))).toEqual(['Osobní účet', 'Spořicí účet', 'Stavební spoření']); expect(g.map(x => x.files.flat().length)).toEqual([2, 1, 1]); }
+    expect(new Set(one.map(g => accountId(g, ''))).size).toBe(3); expect(accountName({ own: '111111111/0800', ownName: 'Jan Novotný' })).toBe('Account 1111'); });
+  it('files without an account number stay apart', () => { const c = ALL.filter(x => x !== 'Číslo účtu' && x !== 'Název účtu'); expect(groupRows([rowsOf(george([card], c)), rowsOf(george([build], c))]).length).toBe(2); });
+  it('importing again adds nothing, also from an export without transaction IDs', () => { const twice = { ...card, 'ID transakce': 'T9' }, full = [rowsOf(george([card, twice, toSav]))], a = joinTxs([...full, ...full], 'm', 1); expect(a.length).toBe(3);
+    expect(compareTxs(joinTxs(full, 'm', 2), a)).toMatchObject({ add: [], fix: [], same: 3 });
+    const less = joinTxs([rowsOf(george([card, twice, toSav], ALL.filter(x => x !== 'ID transakce' && x !== 'Místo použití karty')))], 'm', 1); less[0].v.cat = 'Food'; const c = compareTxs(a, less);
+    expect(c.add).toEqual([]); expect(c.fix.length).toBe(3); expect(c.fix.map(x => x.id).sort()).toEqual(less.map(x => x.id).sort()); expect(c.fix.some(x => x.v.cat === 'Food' && x.v.name === 'ALBERT 0512 PRAHA')).toBe(true); expect(compareTxs(less, a)).toMatchObject({ add: [], fix: [] });
+    const after = c.fix; expect(compareTxs(joinTxs(full, 'm', 3), after)).toMatchObject({ add: [], fix: [] }); });
+  it('money moved between George accounts is not spending', () => { const l: Rec[] = []; for (const g of groupRows([rowsOf(george([card, toSav, fromMain, build]))])) { const id = accountId(g, ''); l.push({ id, t: 'account', u: 1, by: 'a', v: { name: accountName(g), kind: 'bank', cur: 'CZK', number: g.own } }); for (const t of joinTxs(g.files, id, 1)) l.push({ id: t.id, t: 'tx', u: 1, by: 'a', v: t.v }); }
+    const m: Recs = new Map(); merge(m, l); const x = compute(m, '2027-01-15'); expect(x.txs.filter(t => t.own).length).toBe(3); expect(x.txs.reduce((s, t) => s + t.spend, 0)).toBe(312.5); });
+  it('uses the category from George only when the shop is unknown', () => { expect(fromBank('Restaurace | Nákup kartou')).toBe('Food'); expect(fromBank(' | Nákup kartou')).toBe(undefined); expect(fromBank(' | Převod mezi vlastními účty')).toBe(OWN); });
   it('dates', () => { expect(readDate('3. 2. 2027')).toBe('2027-02-03'); expect(readDate('31.2.2027')).toBe(null); expect(shiftMonth('2027-01-31', 1)).toBe('2027-02-28'); expect(weekday('2026-12-29')).toBe('Tue'); });
   it('shop names', () => { expect(merchantKey('ALBERT 0512 PRAHA 6')).toBe(merchantKey('Albert 0377 Brno')); expect(merchantKey('KARTA 4471')).not.toBe(merchantKey('KARTA 9912')); });
 });

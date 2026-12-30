@@ -7,7 +7,8 @@ export interface Account { name: string; kind: 'bank' | 'broker'; number?: strin
   /** What the bank showed on a day. Balances on other days are counted from here. `seen` = that day's payments already included. */
   anchor?: { date: Day; amt: number; seen: string[]; at: number }; lastImport?: Day; dataTo?: Day }
 export interface Tx { acc: string; date: Day; amt: number; cur: string; name: string; note?: string; partner?: string;
-  /** What was paid in the shop's own currency, when it differs. */ orig?: { amt: number; cur: string }; cat?: string; noDoc?: boolean; src: 'george' | 'typed'; at?: number }
+  /** What was paid in the shop's own currency, when it differs. */ orig?: { amt: number; cur: string }; cat?: string; noDoc?: boolean; src: 'george' | 'typed'; at?: number;
+  /** George's transaction ID, and its category and type of payment. */ bid?: string; hint?: string }
 export interface Holding { id: string; name: string; cur: string; value: number; cost?: number; cash?: boolean }
 export interface Snap { acc: string; date: Day; cur: string; total: number; items: Holding[]; paidIn?: number }
 export interface Invest { name: string; where?: string; cur: string; cost?: number; risk?: Risk; values: { date: Day; amt: number }[] }

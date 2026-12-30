@@ -1,7 +1,7 @@
 // Turns the saved records into everything the screens show. Nothing here changes any data.
 import { all, type Account, type Holding, type Recs, type Risk, type Tx, type Snap, type Invest, type Settings } from './model.ts';
 import { addDays, addMonths, daysBetween, monthEnd, monthOf, shiftMonth, shortDay, shortMonth, monthName, monthTitle, today as realToday, type Day } from './dates.ts';
-import { guess, INCOME, INVEST, merchantKey, NONE, OWN, plain } from './categories.ts';
+import { fromBank, guess, INCOME, INVEST, merchantKey, NONE, OWN, plain } from './categories.ts';
 import { sameAccount } from './george.ts';
 import { CURRENCIES, FALLBACK_RATES, type Rates } from './money.ts';
 
@@ -39,8 +39,8 @@ export function compute(recs: Recs, now: Day = realToday()) {
   const raw = all(recs, 'tx').sort((a, b) => a.v.date === b.v.date ? (a.id < b.id ? -1 : 1) : a.v.date < b.v.date ? 1 : -1);
   const ownIds = findOwn(raw, banks);
   const txs: T[] = raw.map(({ id, v }) => {
-    const key = merchantKey(v.name), own = v.cat ? v.cat === OWN : ownIds.has(id);
-    const cat = own ? OWN : v.cat ?? rules.get(key) ?? guess(`${v.name} ${v.note ?? ''}`, v.amt) ?? NONE;
+    const key = merchantKey(v.name), hint = v.hint ? fromBank(v.hint) : undefined, own = v.cat ? v.cat === OWN : ownIds.has(id) || hint === OWN;
+    const cat = own ? OWN : v.cat ?? rules.get(key) ?? guess(`${v.name} ${v.note ?? ''}`, v.amt) ?? hint ?? NONE;
     const isOwn = cat === OWN, invest = cat === INVEST, k = czk(v.amt, v.cur, v.date), income = !isOwn && !invest && cat === INCOME ? k : 0;
     return { id, acc: v.acc, date: v.date, amt: v.amt, cur: v.cur, czk: k, name: v.name, note: v.note ?? '', partner: v.partner ?? '', orig: v.orig, cat, own: isOwn, invest,
       income, spend: isOwn || invest || cat === INCOME ? 0 : -k, key, docs: docsOf.get(id) ?? [], noDoc: !!v.noDoc, typed: v.src === 'typed' };
@@ -177,7 +177,9 @@ export function compute(recs: Recs, now: Day = realToday()) {
   };
 
   // ---- to-do list
-  const imports = banks.map(b => b.v.lastImport ?? '').sort(), lastImport = imports[0] || '', age = lastImport ? daysBetween(lastImport, now) : null;
+  // Accounts where nothing has moved for weeks, like building savings, don't ask for a new file every week.
+  const ends = banks.map(b => b.v.dataTo ?? '').sort().at(-1) ?? '', lively = banks.filter(b => !b.v.dataTo || daysBetween(b.v.dataTo, ends) <= 45);
+  const imports = lively.map(b => b.v.lastImport ?? '').sort(), lastImport = imports[0] || '', age = lastImport ? daysBetween(lastImport, now) : null;
   const dataTo = banks.map(b => b.v.dataTo ?? '').filter(Boolean).sort().at(-1) ?? '';
   const wantDoc = txs.find(t => !t.docs.length && !t.noDoc && t.spend >= 1000 && daysBetween(t.date, now) <= 30 && ['Shopping', 'Clothes', 'Home', 'School', 'Travel', 'Other', 'Fun'].includes(t.cat));
   const oldInvest = invests.filter(i => daysBetween([...i.v.values].sort((a, b) => a.date < b.date ? 1 : -1)[0]?.date ?? now, now) > 90)[0];
@@ -192,7 +194,7 @@ function findOwn(raw: { id: string; v: Tx }[], banks: { id: string; v: Account }
   const own = new Set<string>();
   for (const t of raw) if (t.v.partner && banks.some(b => b.id !== t.v.acc && sameAccount(b.v.number, t.v.partner))) own.add(t.id);
   // The other side of a transfer: the same amount, opposite sign, another own account, within three days.
-  const says = (v: Tx) => `${v.name} ${v.note ?? ''}`, plus = raw.filter(t => t.v.amt > 0 && t.v.acc && !t.v.cat && (own.has(t.id) || !/\burok|interest/.test(plain(says(t.v))))), used = new Set<string>();
+  const says = (v: Tx) => `${v.name} ${v.note ?? ''}`, kind = (v: Tx) => plain(`${says(v)} ${v.hint ?? ''}`), plus = raw.filter(t => t.v.amt > 0 && t.v.acc && !t.v.cat && (own.has(t.id) || !/\burok|interest/.test(kind(t.v)))), used = new Set<string>();
   for (const m of raw) { if (m.v.amt >= 0 || !m.v.acc || m.v.cat || (!own.has(m.id) && guess(says(m.v), -1))) continue; // a known shop is never a transfer
     const known = banks.find(b => b.id === m.v.acc)?.v.number;
     const p = plus.filter(p => !used.has(p.id) && p.v.acc !== m.v.acc && p.v.cur === m.v.cur && Math.abs(p.v.amt + m.v.amt) < 0.005 && Math.abs(daysBetween(m.v.date, p.v.date)) <= 3

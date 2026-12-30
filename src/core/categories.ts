@@ -33,3 +33,10 @@ export function guess(text: string, amt: number): string | undefined {
   for (const [cat, re] of GUESS) if (re.test(t) && (cat !== INCOME || amt > 0)) return cat;
   return amt > 0 ? INCOME : undefined;
 }
+
+const BANK: [string, RegExp][] = [
+  [OWN, /mezi (vlastnimi|svymi|mymi|vasimi) ucty|vlastni prevod/], ['Food', /potravin|supermarket|restaurac|jidlo|kavarn|obcerstv/], ['Subscriptions', /predplat|telefon|mobilni tarif|streaming/], ['Home', /bydlen|domacnost|najem|energie|zahrad|nabytek/], ['Transport', /doprav|\bauto(?!mat)|pohonn|benzin|jizdn/], ['Clothes', /oblec|obuv|\bmoda/],
+  ['Health', /zdrav|lekar|drogeri|kosmet|krasa|\bsport/], ['School', /vzdelav|skol|\bkniz|\bknih/], ['Travel', /cestov|dovolen|ubytov/], ['Fun', /zabav|kultur|volny cas|hobby|konic/], ['Shopping', /nakup|elektro/], ['Fees', /poplat/],
+];
+/** George's "category | type of payment", used only when the name says nothing. The type is trusted only for own transfers and fees: "Nákup kartou" says nothing about what was bought. */
+export const fromBank = (hint: string) => { const [cat, type = ''] = plain(hint).split('|'); return BANK.find(([n, re]) => re.test(cat) || ((n === OWN || n === 'Fees') && re.test(type)))?.[0]; };
