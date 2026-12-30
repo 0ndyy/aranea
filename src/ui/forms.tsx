@@ -3,12 +3,12 @@ import { useMemo, useRef, useState } from 'preact/hooks';
 import type { DocKind, Kinds, Risk } from '../core/model.ts';
 import { merge } from '../core/model.ts';
 import { fmt } from '../core/money.ts';
-import { addMonths, monthEnd, monthOf, readDate, shortDay, today } from '../core/dates.ts';
+import { addMonths, dayOf, monthEnd, monthOf, readDate, shortDay, today } from '../core/dates.ts';
 import { guess, NONE, OWN, PICKS, SPEND } from '../core/categories.ts';
 import { accountId, accountName, compareTxs, groupRows, joinTxs, readFile as readBank, sameAccount, tail, type Columns, type Field as Col, type Group, type Row } from '../core/george.ts';
 import { compute, type HoldRow, type SubRow, type T } from '../core/compute.ts';
 import { isDemo, money, newId, now, patch, readFile, recs, remove, save, saveFile, type Draft } from '../store/app.ts';
-import { Amount, amounts, Btn, Chips, Danger, Field, Go, Icon, Line, readAmount, Seg, Text, typed } from './bits.tsx';
+import { Amount, amounts, Btn, Chips, Danger, Field, Go, Icon, Line, readAmount, Seg, Text, Tick, typed } from './bits.tsx';
 import { closeSheet, go, openSheet, say } from './nav.ts';
 
 const done = (m: string) => { closeSheet(); say(m); };
@@ -102,8 +102,12 @@ export const showAccount = (id: string) => openSheet((recs.value.get(id)?.v as K
 function Acc({ id }: { id: string }) {
   const v = recs.value.get(id)?.v as Kinds['account'], m = money.value, src = m.sources.find(s => s.id === id), [n, setN] = useState(v?.name ?? ''), [num, setNum] = useState(v?.number ?? ''), [a, setA] = useState(''), p = a.trim() ? readAmount(a) : null; if (!v) return null;
   const count = m.txs.filter(t => t.acc === id).length, ids = m.txs.filter(t => t.acc === id).map(t => t.id);
-  return <><Text l="Name" v={n} on={setN} /><Text l="Account number" v={num} on={setNum} ph="19-2000145399/0800" /><div class="lines"><Line plain a="Aranea counts" b={fmt((src?.now ?? 0) / m.rate(v.cur), v.cur, { exact: true })} sub={v.dataTo ? 'with payments up to ' + shortDay(v.dataTo) : ''} /></div><Amount l="Different in George? Type what it shows" v={a} on={setA} ph="4 600" />
-    <Go t="Save" disabled={!n.trim() || (!!a.trim() && !p)} on={async () => { const last = v.dataTo ?? now.value; await patch('account', id, { name: n.trim(), number: num.trim() || undefined, ...(p ? { anchor: { date: last, amt: p.amt, seen: m.txs.filter(t => t.acc === id && t.date === last).map(t => t.id), at: Date.now() } } : {}) }); done('Account saved'); }} />
+  const has = Math.round((src?.now ?? 0) / m.rate(v.cur) * 100) / 100, off = p ? Math.round((p.amt - has) * 100) / 100 : 0;
+  const keep = async (amt?: number) => { const last = v.dataTo ?? now.value; await patch('account', id, { name: n.trim() || v.name, number: num.trim() || undefined, ...(amt !== undefined ? { anchor: { date: last, amt, seen: m.txs.filter(t => t.acc === id && t.date === last).map(t => t.id), at: Date.now() } } : {}) }); done(amt !== undefined ? 'Balance checked' : 'Account saved'); };
+  return <><div class="lines"><Line plain a="Aranea counts" b={fmt(has, v.cur, { exact: true })} sub={v.dataTo ? 'with payments up to ' + shortDay(v.dataTo) : ''} />{v.anchor ? <Line plain a="Balance last checked" b={shortDay(dayOf(new Date(v.anchor.at)))} /> : null}</div>
+    <Amount l="Check it: what does George show?" v={a} on={setA} ph="4 600" />{p ? Math.abs(off) < 1 ? <p class="row g8"><Tick />It matches.</p> : <p>George has {fmt(Math.abs(off), v.cur, { exact: true })} {off > 0 ? 'more' : 'less'}. {v.dataTo && v.dataTo < now.value ? `Payments after ${shortDay(v.dataTo)} aren't here yet, so import a new file first. ` : ''}If you save it, Aranea counts from George's number.</p> : null}
+    <Text l="Name" v={n} on={setN} /><Text l="Account number" v={num} on={setNum} ph="19-2000145399/0800" />
+    <Go t={p ? 'Save the balance' : 'Save'} disabled={!n.trim() || (!!a.trim() && !p)} on={() => keep(p?.amt)} />
     <Danger t="Delete this account" sure={`Tap again to delete it with ${count} payments`} on={async () => { await remove([id, ...ids]); done('Account deleted'); }} /></>;
 }
 

@@ -1,7 +1,7 @@
 import { useState } from 'preact/hooks';
 import type { ComponentChildren } from 'preact';
 import { fmt } from '../core/money.ts';
-import { addDays, addMonths, daysBetween, monthEnd, monthName, monthOf, shiftMonth, shortDay, shortMonth, weekday } from '../core/dates.ts';
+import { addDays, addMonths, ago, dayOf, daysBetween, monthEnd, monthName, monthOf, shiftMonth, shortDay, shortMonth, weekday } from '../core/dates.ts';
 import { colorOf, NONE } from '../core/categories.ts';
 import type { HoldRow, T } from '../core/compute.ts';
 import type { DocKind, Risk } from '../core/model.ts';
@@ -12,6 +12,7 @@ import { Forecast, NetWorth } from './graph.tsx';
 import { add, showAccount, showDoc, showHold, showSub, showThing, showTx } from './forms.tsx';
 import { CatList, Donut, Flow, MonthDays, Pace, PeriodBar, Tile, titleOf, YearBars, YearDays } from './charts.tsx';
 import { go, onlyCat, onlyDay, recapAt, screen, spendAt, spendTab, wide, type Screen } from './nav.ts';
+import { canShake, hidden, toggleHidden } from './hide.ts';
 import { Security, SyncCard } from './settings.tsx';
 
 export const TITLES: Record<Screen, string> = { home: 'Home', spending: 'Spending', invest: 'Investments', plan: 'Plan', more: 'More', recap: 'Recap', docs: 'Documents', accounts: 'Accounts and settings', claude: 'Claude' };
@@ -21,6 +22,8 @@ const Top = ({ s, back, plus, children }: { s: Screen; back?: Screen; plus?: [st
 const Cols = ({ c }: { c: [number, number, ComponentChildren][] }) => <div class="cols">{c.map(([f, b, x]) => <div style={{ flex: `${f} 1 ${b}px` }}>{x}</div>)}</div>;
 const Empty = ({ t, children }: { t: string; children?: ComponentChildren }) => <Card cls="pad16"><p class="mut">{t}</p>{children}</Card>;
 
+const clock = (t: number) => new Date(t).toLocaleTimeString('cs-CZ', { hour: '2-digit', minute: '2-digit' }), cap = (s: string) => s[0].toUpperCase() + s.slice(1);
+const checkedOn = (a: { at: number }) => dayOf(new Date(a.at));
 // ---- home
 function Todo() {
   const m = money.value, x = m.todo, none = m.uncategorised.filter(t => daysBetween(t.date, m.now) < 62), first = none[0], items: ComponentChildren[] = [];
@@ -29,8 +32,13 @@ function Todo() {
   if (first) row('cat', `What was ${first.name}?`, `${fmt(-first.czk)} on ${shortDay(first.date)}${none.length > 1 ? `, and ${none.length - 1} more` : ''}`, <Btn on={() => showTx(first.id)}>Sort</Btn>);
   if (x.wantDoc) { const t = x.wantDoc; row('rec', `Receipt for ${t.name}?`, `${fmt(-t.czk)} on ${shortDay(t.date)}`, <><Btn on={() => add.doc({ tx: t })}>Add</Btn><span style="margin-right:-12px"><IconBtn n="x" label="No receipt needed" on={() => void patch('tx', t.id, { noDoc: true })} /></span></>); }
   if (x.oldInvest) { const i = x.oldInvest; row('inv', `Is ${i.v.name} still worth the same?`, 'Not updated for three months', <Btn on={() => showHold(m.holds.find(h => h.id === i.id)!)}>Update</Btn>); }
-  if (!items.length) return m.banks.length ? <div class="row g8 t13 mut fade" style="padding:0 12px;min-height:44px"><Tick /><span>All done for this week.{x.dataTo ? ` Data up to ${shortDay(x.dataTo)}` : ''}</span></div> : null;
+  if (!items.length) return m.banks.length ? <div class="row g8 t13 mut fade" style="padding:0 12px;min-height:44px"><Tick /><span>All done for this week.</span></div> : null;
   return <Card><h2>{items.length} thing{items.length === 1 ? ' needs' : 's need'} you</h2><div class="lines">{items}</div></Card>;
+}
+/** One quiet line: when everything was last updated. An amber dot means it's been too long. */
+function Freshness() {
+  const m = money.value, s = syncing.value, dot = (k: string, late: boolean, t: string) => <span class="row g6" key={k}><i class={late ? 'old' : ''} aria-hidden="true" />{t}{late ? <span class="sr">, needs an update</span> : null}</span>; if (!m.fresh.length && !s.on) return null;
+  return <button type="button" class="fresh t12 mut tap" aria-label="When everything was last updated" onClick={() => go('accounts')}>{m.fresh.map(f => dot(f.name, f.late, `${f.name} ${f.at ? ago(f.at, m.now) : 'not imported yet'}`))}{s.on ? dot('sync', !!s.error, s.busy ? 'Syncing' : s.error ? 'Not synced' : s.last ? 'Synced ' + clock(s.last) : 'Sync on') : null}</button>;
 }
 function Start() {
   const m = money.value, step = (ok: boolean, a: string, sub: string, b: string, on: () => void) => <div class="line" style="padding:8px 0"><span class="col grow"><span class="b">{a}</span><span class="t12 mut">{sub}</span></span>{ok ? <Tick /> : <Btn on={on}>{b}</Btn>}</div>;
@@ -46,8 +54,8 @@ const Coming = () => { const m = money.value; return m.subs.length ? <Card><Head
 export function Home() {
   const plus: [string, () => void] = [wide.value ? 'Add' : 'Add something', add.menu], m = money.value;
   if (!m.hasMoney) return <><Top s="home" plus={plus} /><Start />{isDemo.value ? null : <p class="t13 mut" style="padding:0 12px">Your net worth and its graph appear here after the first step.</p>}</>;
-  if (wide.value) return <><Top s="home" plus={plus} /><Cols c={[[2, 480, <><NetWorth /><Cols c={[[1, 220, <Changed />], ...(m.subs.length ? [[1, 220, <Coming />] as [number, number, ComponentChildren]] : [])]} /></>], [1, 300, <><Start /><Todo /><Portfolio /></>]]} /></>;
-  return <><Top s="home" plus={plus} /><NetWorth /><Start /><Todo /><Portfolio /><Changed /></>;
+  if (wide.value) return <><Top s="home" plus={plus} /><Cols c={[[2, 480, <><NetWorth /><Cols c={[[1, 220, <Changed />], ...(m.subs.length ? [[1, 220, <Coming />] as [number, number, ComponentChildren]] : [])]} /></>], [1, 300, <><Start /><Todo /><Portfolio /><Freshness /></>]]} /></>;
+  return <><Top s="home" plus={plus} /><NetWorth /><Start /><Todo /><Portfolio /><Changed /><Freshness /></>;
 }
 
 // ---- spending
@@ -124,7 +132,7 @@ export const Plan = () => wide.value ? <><Top s="plan" /><Cols c={[[2, 480, <For
 // ---- more
 export function MoreList() {
   const m = money.value, last = addMonths(monthOf(m.now), -1), row = (s: Screen, a: string, sub: string, n: 'recap' | 'docs' | 'accounts' | 'claude') => <button type="button" class="line tap" style="min-height:52px" onClick={() => go(s)}><Icon n={n} /><span class="grow col"><span class="t15 b">{a}</span><span class="t12 mut">{sub}</span></span><Icon n="fwd" z={16} /></button>;
-  return <><Top s="more" back="home" /><Card><div class="lines">{row('recap', 'Recap', m.month(last).list.length ? `${monthName(last)} is ready, and every year` : 'Ready after your first full month', 'recap')}{row('docs', 'Documents', m.docs.length ? `${m.docs.length} saved` : 'Receipts, invoices, taxes', 'docs')}{row('accounts', 'Accounts and settings', m.todo.dataTo ? 'Bank data up to ' + shortDay(m.todo.dataTo) : 'Bank, Trading 212, sync', 'accounts')}{row('claude', 'Claude', m.settings.claude ? 'Can read your summary' : 'No access', 'claude')}</div></Card></>;
+  return <><Top s="more" back="home" /><Card><div class="lines">{row('recap', 'Recap', m.month(last).list.length ? `${monthName(last)} is ready, and every year` : 'Ready after your first full month', 'recap')}{row('docs', 'Documents', m.docs.length ? `${m.docs.length} saved` : 'Receipts, invoices, taxes', 'docs')}{row('accounts', 'Accounts and settings', m.todo.dataTo ? 'Bank data up to ' + shortDay(m.todo.dataTo) : 'Bank, Trading 212, sync', 'accounts')}{row('claude', 'Claude', m.settings.claude ? 'Can read your summary' : 'No access', 'claude')}<button type="button" class="line tap" style="min-height:52px" aria-pressed={hidden.value} onClick={() => toggleHidden()}><Icon n={hidden.value ? 'eyeoff' : 'eye'} /><span class="grow col"><span class="t15 b">{hidden.value ? 'Show amounts' : 'Hide amounts'}</span><span class="t12 mut">{canShake() ? 'Or shake the phone' : 'Every number turns into dots'}</span></span></button></div></Card></>;
 }
 const Page = ({ children }: { children: ComponentChildren }) => <div class="col" style={{ maxWidth: wide.value ? '720px' : '', gap: wide.value ? '16px' : '12px' }}>{children}</div>;
 const recapPick = () => { const m = money.value, last = addMonths(monthOf(m.now), -1), first = monthOf(m.start); return { get: () => recapAt.value || (last < first ? monthOf(m.now) : last), set: (p: string) => { recapAt.value = p; }, first }; };
@@ -148,16 +156,16 @@ export function Docs() {
   return <><Top s="docs" back="more" plus={wide.value ? ['Add a document', () => add.doc()] : undefined} /><Page>{wide.value ? null : <Btn on={() => add.doc()}><Icon n="plus" z={16} />Add a document</Btn>}{m.docs.length ? <Card cls="pad16">{kinds.map(k => { const l = m.docs.filter(d => d.v.kind === k); return l.length ? <section key={k}><span class="t13 mut">{k}</span>{l.map(d => <Line key={d.id} a={d.v.name} sub={`${shortDay(d.v.date)}${d.v.until ? `, ${k === 'Important' ? 'valid' : 'warranty'} to ${shortMonth(monthOf(d.v.until))}` : ''}`} {...(d.v.amt ? amounts(d.v.amt, d.v.cur!, { date: d.v.date }) : {})} on={() => showDoc(d.id)} />)}</section> : null; })}</Card> : <Empty t="Receipts, invoices, warranties and tax papers. They're locked with the same key as your numbers." />}</Page></>;
 }
 export function Accounts() {
-  const m = money.value, sn = m.brokers.map(b => m.snapDate(b.id)).filter(Boolean)[0], row = (a: string, sub: string, b: ComponentChildren) => <div class="line" style="padding:10px 0"><span class="col grow"><span class="b">{a}</span><span class="t12 mut">{sub}</span></span>{b}</div>;
-  return <><Top s="accounts" back="more" /><Page><Card cls="pad16"><h2>Where the data comes from</h2><div class="lines">{row('Česká spořitelna', m.todo.dataTo ? `Data up to ${shortDay(m.todo.dataTo)}` : 'CSV from George, about once a week', <Btn solid={!m.banks.length} on={add.bank}>Import CSV</Btn>)}{m.banks.map(b => <Line key={b.id} plain a={b.v.name} b={fmt(m.sources.find(s => s.id === b.id)?.now ?? 0)} on={() => showAccount(b.id)} />)}
-    {row('Trading 212', sn ? 'Updates by itself, once a day' : syncing.value.on ? 'Waiting for the first daily update' : 'Needs the GitHub storage below', <span class="t13 mut">{sn ? (sn === m.now ? 'Today' : shortDay(sn)) : 'Not connected'}</span>)}{row('Other investments', m.invests.length ? `${m.invests.length} typed by you` : 'Conseq bonds and others', <Btn on={add.invest}>Add</Btn>)}{row('Things I own', m.things.length ? `${m.things.length} typed by you` : 'Laptop, camera, bike', <Btn on={add.thing}>Add</Btn>)}{m.things.map(t => <Line key={t.id} plain a={t.v.name} {...amounts(t.v.amt, t.v.cur)} on={() => showThing(t.id)} />)}</div></Card>
-    <SyncCard /><Security /><Card cls="pad16"><Head t="Exchange rates"><span class="t13 mut">{m.rateDate ? shortDay(m.rateDate) : 'rough values'}</span></Head><div class="lines">{(['EUR', 'USD', 'GBP', 'THB'] as const).map(c => <Line key={c} plain a={fmt(1, c)} b={m.rate(c).toFixed(2) + ' Kč'} />)}</div>{ratesError.value ? <p class="t13 mut">{ratesError.value}. Using the last known ones.</p> : null}</Card></Page></>;
+  const m = money.value, sn = m.brokers.map(b => m.snapDate(b.id)).filter(Boolean)[0], row = (a: string, sub: ComponentChildren, b: ComponentChildren) => <div class="line" style="padding:10px 0"><span class="col grow"><span class="b">{a}</span><span class="t12 mut">{sub}</span></span>{b}</div>;
+  return <><Top s="accounts" back="more" /><Page><Card cls="pad16"><h2>Where the data comes from</h2><div class="lines">{row('Česká spořitelna', m.todo.age === null ? 'CSV from George, about once a week' : m.todo.age >= 7 ? `Last import ${ago(m.todo.lastImport, m.now)}, time for a new one` : 'Import again about once a week', <Btn solid={!m.banks.length} on={add.bank}>Import CSV</Btn>)}{m.banks.map(b => <Line key={b.id} plain a={b.v.name} sub={<>{b.v.dataTo ? `Payments up to ${shortDay(b.v.dataTo)}, imported ${ago(b.v.lastImport ?? b.v.dataTo, m.now)}` : 'Nothing imported yet'}<br />{b.v.anchor ? `Balance checked ${ago(checkedOn(b.v.anchor), m.now)}` : <span class="late">Balance never checked</span>}</>} b={fmt(m.sources.find(s => s.id === b.id)?.now ?? 0)} on={() => showAccount(b.id)} />)}
+    {row('Trading 212', sn ? (daysBetween(sn, m.now) >= 3 ? <span class="late">Stopped updating. Check the daily update on GitHub</span> : 'Updates by itself, once a day') : syncing.value.on ? 'Waiting for the first daily update' : 'Needs the GitHub storage below', <span class="t13 mut">{sn ? cap(ago(sn, m.now)) : 'Not connected'}</span>)}{row('Other investments', m.invests.length ? `${m.invests.length} typed by you, oldest value from ${ago(m.invests.map(i => i.v.values.map(v => v.date).sort().at(-1) ?? m.now).sort()[0], m.now).replace(/^on /, '')}` : 'Conseq bonds and others', <Btn on={add.invest}>Add</Btn>)}{row('Things I own', m.things.length ? `${m.things.length} typed by you` : 'Laptop, camera, bike', <Btn on={add.thing}>Add</Btn>)}{m.things.map(t => <Line key={t.id} plain a={t.v.name} {...amounts(t.v.amt, t.v.cur)} on={() => showThing(t.id)} />)}</div></Card>
+    <SyncCard /><Security /><Card cls="pad16"><Head t="Exchange rates"><span class="t13 mut">{m.rateDate ? `From ${ago(m.rateDate, m.now).replace(/^on /, '')}` : 'rough values'}</span></Head><div class="lines">{(['EUR', 'USD', 'GBP', 'THB'] as const).map(c => <Line key={c} plain a={fmt(1, c, { open: true })} b={m.rate(c).toFixed(2) + ' Kč'} />)}</div>{ratesError.value ? <p class="t13 mut">{ratesError.value}. Using the last known ones.</p> : null}</Card></Page></>;
 }
 export function Claude() {
   const m = money.value, on = !!m.settings.claude, [see, setSee] = useState(false), line = (a: string, b: string) => <Line plain a={a} b={b} />;
   return <><Top s="claude" back="more" /><Page><Card cls="pad16"><p>Type <strong style="font-weight:600">/aranea</strong> in Claude to ask about your money. Claude reads a summary of totals and can't change anything here.</p><Btn solid={!on} disabled={!syncing.value.on && !on} on={() => void patch('settings', 'settings', { claude: !on })}>{on ? "Stop Claude's access" : 'Let Claude read the summary'}</Btn>
     <p class="t13 mut">{!syncing.value.on ? 'Connect your GitHub storage in Accounts first.' : on ? 'The summary updates with every sync. Stopping empties it, but older versions stay in the private GitHub history.' : "The summary isn't locked like the rest: it sits as readable text in your private GitHub storage, so Claude can open it."}</p></Card>
-    <Card cls="pad16"><h2>What the summary holds</h2><div class="lines">{line('Net worth and its history', 'Included')}{line('Holdings and gains', 'Included')}{line('Spending by category', 'Included')}{line('Forecast and goals', 'Included')}{line('Single payments', 'Left out')}{line('Account numbers, documents', 'Left out')}</div><Btn on={() => setSee(!see)}>{see ? 'Hide the summary' : 'See the exact summary'}</Btn>{see ? <pre class="t12 mut" style="margin:0;overflow:auto;max-height:320px;user-select:text">{JSON.stringify(summary(m), null, 1)}</pre> : null}</Card></Page></>;
+    <Card cls="pad16"><h2>What the summary holds</h2><div class="lines">{line('Net worth and its history', 'Included')}{line('Holdings and gains', 'Included')}{line('Spending by category', 'Included')}{line('Forecast and goals', 'Included')}{line('Single payments', 'Left out')}{line('Account numbers, documents', 'Left out')}</div><Btn on={() => setSee(!see)}>{see ? 'Hide the summary' : 'See the exact summary'}</Btn>{see && hidden.value ? <p class="t13 mut">Amounts are hidden. Show them first to see the summary.</p> : see ? <pre class="t12 mut" style="margin:0;overflow:auto;max-height:320px;user-select:text">{JSON.stringify(summary(m), null, 1)}</pre> : null}</Card></Page></>;
 }
 export const SCREENS: Record<Screen, () => ComponentChildren> = { home: () => <Home />, spending: () => <Spending />, invest: () => <Investments />, plan: () => <Plan />, more: () => <MoreList />, recap: () => <Recap />, docs: () => <Docs />, accounts: () => <Accounts />, claude: () => <Claude /> };
 export { screen, NONE, addDays, shiftMonth };

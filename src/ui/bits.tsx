@@ -3,10 +3,11 @@ import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import NumberFlow from 'number-flow';
 import { CURRENCIES, fmt, MINUS, parseAmount } from '../core/money.ts';
 import { money } from '../store/app.ts';
+import { hidden } from './hide.ts';
 import { closeSheet } from './nav.ts';
 void NumberFlow;
 
-const IC = { home: 'M3 11l9-8 9 8v10h-6v-6H9v6H3z', spending: 'M4 7h16M4 12h16M4 17h10', invest: 'M4 20V10M10 20V4M16 20v-8M21 20H3', plan: 'M5 21V4h13l-3 4 3 4H5', plus: 'M12 5v14M5 12h14', more: 'M4 7h16M4 12h16M4 17h16', docs: 'M6 3h8l5 5v13H6zM14 3v5h5', back: 'M15 5l-7 7 7 7', x: 'M6 6l12 12M18 6L6 18', fwd: 'M9 5l7 7-7 7', accounts: 'M3 9l9-5 9 5zM5 9v9M10 9v9M14 9v9M19 9v9M3 20h18', claude: 'M4 5h16v11H9l-5 4z', recap: 'M4 6h16v15H4zM4 10h16M8 3v4M16 3v4' };
+const IC = { eye: 'M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12zM12 9.2a2.8 2.8 0 1 0 0 5.6 2.8 2.8 0 0 0 0-5.6z', eyeoff: 'M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12zM12 9.2a2.8 2.8 0 1 0 0 5.6 2.8 2.8 0 0 0 0-5.6zM4 4l16 16', home: 'M3 11l9-8 9 8v10h-6v-6H9v6H3z', spending: 'M4 7h16M4 12h16M4 17h10', invest: 'M4 20V10M10 20V4M16 20v-8M21 20H3', plan: 'M5 21V4h13l-3 4 3 4H5', plus: 'M12 5v14M5 12h14', more: 'M4 7h16M4 12h16M4 17h16', docs: 'M6 3h8l5 5v13H6zM14 3v5h5', back: 'M15 5l-7 7 7 7', x: 'M6 6l12 12M18 6L6 18', fwd: 'M9 5l7 7-7 7', accounts: 'M3 9l9-5 9 5zM5 9v9M10 9v9M14 9v9M19 9v9M3 20h18', claude: 'M4 5h16v11H9l-5 4z', recap: 'M4 6h16v15H4zM4 10h16M8 3v4M16 3v4' };
 export type IconName = keyof typeof IC;
 export const Icon = ({ n, z = 20 }: { n: IconName; z?: number }) => <svg aria-hidden="true" width={z} height={z} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d={IC[n]} /></svg>;
 export const Tick = () => <svg aria-hidden="true" class="tick" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#E3B04B" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>;
@@ -31,7 +32,9 @@ export function Seg<K extends string>({ items, value, on, label }: { items: [K, 
 export const Chips = <K extends string>({ items, value, on }: { items: readonly K[]; value?: K; on: (k: K) => void }) => <div class="row wrap g6">{items.map(k => <button type="button" key={k} class="chip" aria-pressed={k === value} onClick={() => on(k)}>{k}</button>)}</div>;
 
 /** An amount whose digits roll to the new value. */
-export function Roll({ v, cur = 'CZK', sign, pre = '' }: { v: number; cur?: string; sign?: boolean; pre?: string }) {
+export function Roll(p: Rolled) { return hidden.value ? <span class="dots">{p.pre}{fmt(p.v, p.cur)}</span> : <Digits {...p} />; }
+type Rolled = { v: number; cur?: string; sign?: boolean; pre?: string };
+function Digits({ v, cur = 'CZK', sign, pre = '' }: { v: number; cur?: string; sign?: boolean; pre?: string }) {
   const ref = useRef<any>(null), first = useRef(true), c = CURRENCIES[cur] ?? { sym: cur, after: true, dp: 2 };
   useLayoutEffect(() => { const e = ref.current; if (typeof e?.update !== 'function') return; const E = 'cubic-bezier(0.23,1,0.32,1)', r = Number(v.toFixed(c.dp));
     if (first.current) { e.transformTiming = { duration: 450, easing: E }; e.spinTiming = { duration: 450, easing: E }; e.opacityTiming = { duration: 220, easing: 'ease-out' }; first.current = false; }
@@ -45,7 +48,7 @@ export const Text = ({ l, v, on, ph, type = 'text', auto }: { l: string; v: stri
 /** Understands 40kc, 15eur, 55$, 120+45. Shows the result while typing. */
 export function Amount({ l = 'Amount', v, on, ph = '40kc, 15eur, 120+45' }: { l?: string; v: string; on: (s: string) => void; ph?: string }) {
   const p = parseAmount(v, money.value.ratesNow);
-  return <div class="col g8"><Field l={l}><input class="in" value={v} placeholder={ph} autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck={false} enterkeyhint="done" onInput={e => on(e.currentTarget.value)} /></Field>
+  return <div class="col g8"><Field l={l}><input class="in amt" value={v} placeholder={hidden.value ? '40kc, 15eur, 120+45' : ph} autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck={false} enterkeyhint="done" onInput={e => on(e.currentTarget.value)} /></Field>
     {p.ok ? <div class="row sb base" aria-live="polite"><span class="fig"><Roll v={p.amt} cur={p.cur} /></span>{p.cur !== 'CZK' ? <span class="mut num"><Roll v={money.value.czk(p.amt, p.cur)} pre={'\u2248 '} /></span> : null}</div> : p.empty ? null : <span class="t13 mut" role="status">{p.error}</span>}</div>;
 }
 export const readAmount = (s: string) => { const p = parseAmount(s, money.value.ratesNow); return p.ok ? p : null; };

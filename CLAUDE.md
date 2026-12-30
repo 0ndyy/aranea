@@ -13,7 +13,7 @@ Preact 11, TypeScript, Vite. No server. English text, Czech crowns as the main c
 ## Where things are
 - `src/core/`: pure logic, no browser. `compute.ts` turns records into every number shown; `george.ts` reads bank exports; `money.ts` reads and prints amounts; `summary.ts` is exactly what Claude may see.
 - `src/store/`: `app.ts` (state and actions), `crypto.ts`, `sync.ts`, `github.ts`, `db.ts`.
-- `src/ui/`: `screens.tsx`, `forms.tsx` (panels), `settings.tsx`, `start.tsx`, `graph.tsx` (net worth, forecast), `charts.tsx` (month and year picker, spending charts, recap bars), `nav.ts`, `style.css` (Silk colours are the variables at the top).
+- `src/ui/`: `hide.ts` (hiding amounts, shake), `screens.tsx`, `forms.tsx` (panels), `settings.tsx`, `start.tsx`, `graph.tsx` (net worth, forecast), `charts.tsx` (month and year picker, spending charts, recap bars), `nav.ts`, `style.css` (Silk colours are the variables at the top).
 - `data-repo/`: what the private repository starts with, including the daily job. After changing it, copy it there by hand.
 
 ## How data works

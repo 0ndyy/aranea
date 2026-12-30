@@ -184,9 +184,16 @@ export function compute(recs: Recs, now: Day = realToday()) {
   const wantDoc = txs.find(t => !t.docs.length && !t.noDoc && t.spend >= 1000 && daysBetween(t.date, now) <= 30 && ['Shopping', 'Clothes', 'Home', 'School', 'Travel', 'Other', 'Fun'].includes(t.cat));
   const oldInvest = invests.filter(i => daysBetween([...i.v.values].sort((a, b) => a.date < b.date ? 1 : -1)[0]?.date ?? now, now) > 90)[0];
 
-  return { now, settings, rate, czk, ratesNow, rateDate, accounts, banks, brokers, docs, rules, txs, firstTx, start, sources, netAt, groupAt, net, hasMoney, series, frame, older, changes, month, between, period, pace, knownTo, uncategorised, subs, subMonth, subYear, holds, investNow, gain, gainKnown, snapDate,
+  /** When each source last brought something, and whether that is too long ago. */
+  const fresh: Fresh[] = [
+    ...(banks.length ? [{ name: 'George', at: lastImport, late: age === null || age >= 7 }] : []),
+    ...brokers.flatMap(b => { const d = snapDate(b.id); return d ? [{ name: b.v.name, at: d, late: daysBetween(d, now) >= 3 }] : []; }),
+  ];
+
+  return { fresh, now, settings, rate, czk, ratesNow, rateDate, accounts, banks, brokers, docs, rules, txs, firstTx, start, sources, netAt, groupAt, net, hasMoney, series, frame, older, changes, month, between, period, pace, knownTo, uncategorised, subs, subMonth, subYear, holds, investNow, gain, gainKnown, snapDate,
     invests, things, incomes, bankNow, cushion, typical, spendPlan, forecast, goals: all(recs, 'goal'), todo: { age, lastImport, dataTo, wantDoc, oldInvest } };
 }
+export interface Fresh { name: string; at: Day; late: boolean }
 export type Money = ReturnType<typeof compute>;
 
 /** Money moved between the person's own accounts is neither income nor spending. */

@@ -6,6 +6,7 @@ import { Icon, IconBtn, Logo, Tick } from './ui/bits.tsx';
 import { closeSheet, entering, go, leaving, resetNav, screen, sheet, sheetOut, TABS, toast, toastOn, wide, type Screen } from './ui/nav.ts';
 import { SCREENS, TITLES } from './ui/screens.tsx';
 import { Locked, Welcome } from './ui/start.tsx';
+import { hidden, toggleHidden, watchShake } from './ui/hide.ts';
 import { resetGraph } from './ui/graph.tsx';
 
 const SIDE: [Screen, string][] = [['home', 'Home'], ['spending', 'Spending'], ['invest', 'Investments'], ['plan', 'Plan'], ['recap', 'Recap'], ['docs', 'Documents'], ['accounts', 'Accounts'], ['claude', 'Claude']];
@@ -25,7 +26,7 @@ function Screens() { const l = leaving.value, s = screen.value; return <main>{l 
 const Toast = () => <div class="toast" role="status"><div class={toastOn.value ? '' : 'off'}><Tick /><span>{toast.value}</span></div></div>;
 function Open() {
   const s = screen.value, blocked = !!sheet.value; useEffect(() => { document.title = s === 'home' ? 'Aranea' : `${TITLES[s]}, Aranea`; }, [s]);
-  if (wide.value) { const i = SIDE.findIndex(x => x[0] === s); return <div class="laptop"><nav aria-label="Main" inert={blocked}><span class="mark" aria-hidden="true" style={{ transform: `translateY(${Math.max(0, i) * 48 + (i > 3 ? 25 : 0)}px)`, opacity: i < 0 ? 0 : 1 }} /><span class="row" style="height:52px;padding:0 12px 4px"><Logo /></span>{SIDE.map(([k, l]) => <>{k === 'recap' ? <span aria-hidden="true" style="height:1px;background:var(--ln);margin:10px 12px" /> : null}<button type="button" key={k} class="side" aria-current={s === k ? 'page' : undefined} onClick={() => go(k)}><Icon n={k} />{l}</button></>)}<span class="grow" />{syncing.value.error ? <button type="button" class="side t13 bad" onClick={() => go('accounts')}>Not synced</button> : null}</nav><Screens /><Panel /><Toast /></div>; }
+  if (wide.value) { const i = SIDE.findIndex(x => x[0] === s); return <div class="laptop"><nav aria-label="Main" inert={blocked}><span class="mark" aria-hidden="true" style={{ transform: `translateY(${Math.max(0, i) * 48 + (i > 3 ? 25 : 0)}px)`, opacity: i < 0 ? 0 : 1 }} /><span class="row" style="height:52px;padding:0 12px 4px"><Logo /><span class="grow" /><IconBtn n={hidden.value ? 'eyeoff' : 'eye'} label={hidden.value ? 'Show amounts' : 'Hide amounts'} on={() => toggleHidden()} /></span>{SIDE.map(([k, l]) => <>{k === 'recap' ? <span aria-hidden="true" style="height:1px;background:var(--ln);margin:10px 12px" /> : null}<button type="button" key={k} class="side" aria-current={s === k ? 'page' : undefined} onClick={() => go(k)}><Icon n={k} />{l}</button></>)}<span class="grow" />{syncing.value.error ? <button type="button" class="side t13 bad" onClick={() => go('accounts')}>Not synced</button> : null}</nav><Screens /><Panel /><Toast /></div>; }
   const i = TABS.indexOf(s); return <div class="phone"><Screens /><nav class="tabs" aria-label="Main" inert={blocked}><span class="mark" aria-hidden="true" style={{ transform: `translateX(${Math.max(0, i) * 100}%)`, opacity: i < 0 ? 0 : 1 }} />{TABS.map(k => <button type="button" key={k} aria-current={s === k ? 'page' : undefined} style={{ opacity: s === k ? 1 : 0.62 }} onClick={() => go(k)}><Icon n={k as 'home'} z={22} /><span>{TITLES[k]}</span></button>)}</nav><Panel /><Toast /></div>;
 }
 function App() {
@@ -33,5 +34,5 @@ function App() {
   if (p === 'loading') return null; if (p === 'welcome') return <Welcome />; if (p === 'locked') return <Locked />;
   return isDemo.value ? <div class="shell"><div class="demo"><span>Made-up numbers</span><button type="button" onClick={endDemo}>Leave</button></div><Open /></div> : <Open />;
 }
-render(<App />, document.getElementById('app')!); void boot(); watch();
+render(<App />, document.getElementById('app')!); void boot(); watch(); watchShake();
 if ('serviceWorker' in navigator && import.meta.env.PROD && (location.protocol === 'https:' || location.hostname === 'localhost')) addEventListener('load', () => void navigator.serviceWorker.register('./sw.js'));

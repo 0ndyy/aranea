@@ -31,8 +31,12 @@ export const FALLBACK_RATES: Rates = { CZK: 1, EUR: 24.5, USD: 22.9, GBP: 29.3, 
 export const toCzk = (amt: number, cur: string, rates: Rates) => cur === 'CZK' ? amt : amt * (rates[cur] ?? FALLBACK_RATES[cur] ?? 1);
 
 const group = (s: string) => s.replace(/\B(?=(\d{3})+(?!\d))/g, NBSP);
-export function fmt(amt: number, cur = 'CZK', o: { sign?: boolean; exact?: boolean } = {}): string {
+let hide = () => false;
+/** The app can ask for every amount to show as dots. Things that aren't about the person, like exchange rates, pass `open`. */
+export const hideWhen = (f: () => boolean) => { hide = f; };
+export function fmt(amt: number, cur = 'CZK', o: { sign?: boolean; exact?: boolean; open?: boolean } = {}): string {
   const c = CURRENCIES[cur] ?? { sym: cur, after: true, dp: 2, words: [] };
+  if (!o.open && hide()) return c.after ? '•••' + NBSP + c.sym : c.sym + '•••';
   const dp = o.exact && Math.abs(amt % 1) > 0.004 ? 2 : c.dp;
   const [i, d] = Math.abs(amt).toFixed(dp).split('.');
   const zero = Number(Math.abs(amt).toFixed(dp)) === 0;

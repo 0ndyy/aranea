@@ -19,7 +19,7 @@ export function demo(now: Day): Rec[] {
     tx('sav', monthEnd(ym), 'Připsané úroky', between(180, 240));
   }
   tx('main', addDays(now, -9), 'KARTA 4471', -210); tx('main', addDays(now, -10), 'Datart sluchátka', -1290);
-  const anchor = (amt: number, acc: string) => { const l = out.filter(r => r.t === 'tx' && (r.v as Kinds['tx']).acc === acc), to = l.map(r => (r.v as Kinds['tx']).date).sort().at(-1)!; return { anchor: { date: to, amt, seen: l.filter(r => (r.v as Kinds['tx']).date === to).map(r => r.id), at: 1 }, lastImport: addDays(now, -8), dataTo: to }; };
+  const anchor = (amt: number, acc: string) => { const l = out.filter(r => r.t === 'tx' && (r.v as Kinds['tx']).acc === acc), to = l.map(r => (r.v as Kinds['tx']).date).sort().at(-1)!; return { anchor: { date: to, amt, seen: l.filter(r => (r.v as Kinds['tx']).date === to).map(r => r.id), at: Date.parse(addDays(now, -8)) }, lastImport: addDays(now, -8), dataTo: to }; };
   put('account', 'main', { name: 'Main account', kind: 'bank', number: '111111/0800', cur: 'CZK', role: 'main', ...anchor(4600, 'main') });
   put('account', 'sav', { name: 'Savings account', kind: 'bank', number: '222222/0800', cur: 'CZK', role: 'savings', ...anchor(80000, 'sav') });
   put('account', 't212', { name: 'Trading 212', kind: 'broker', cur: 'EUR' });

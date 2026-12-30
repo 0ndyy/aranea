@@ -2,7 +2,8 @@
 export type Day = string;
 const p2 = (n: number) => String(n).padStart(2, '0');
 export const day = (y: number, m: number, d: number): Day => { const t = new Date(Date.UTC(y, m - 1, d)); return `${t.getUTCFullYear()}-${p2(t.getUTCMonth() + 1)}-${p2(t.getUTCDate())}`; };
-export const today = (): Day => { const t = new Date(); return day(t.getFullYear(), t.getMonth() + 1, t.getDate()); };
+export const dayOf = (t: Date): Day => day(t.getFullYear(), t.getMonth() + 1, t.getDate());
+export const today = (): Day => dayOf(new Date());
 const num = (d: Day) => Date.UTC(+d.slice(0, 4), +d.slice(5, 7) - 1, +d.slice(8, 10)) / 864e5;
 export const daysBetween = (a: Day, b: Day) => num(b) - num(a);
 export const addDays = (d: Day, n: number): Day => day(+d.slice(0, 4), +d.slice(5, 7), +d.slice(8, 10) + n);
@@ -16,6 +17,8 @@ export const monthName = (ym: string) => MONTHS[+ym.slice(5, 7) - 1];
 export const monthTitle = (ym: string) => `${monthName(ym)} ${ym.slice(0, 4)}`;
 export const shortMonth = (ym: string) => `${monthName(ym).slice(0, 3)} ${ym.slice(0, 4)}`;
 export const shortDay = (d: Day, now = today()) => `${+d.slice(8)} ${monthName(d).slice(0, 3)}${d.slice(0, 4) === now.slice(0, 4) || Math.abs(daysBetween(d, now)) < 120 ? '' : ' ' + d.slice(0, 4)}`;
+/** "today", "yesterday", "5 days ago", and the date itself once it's longer. */
+export const ago = (d: Day, now: Day) => { const n = daysBetween(d, now); return n <= 0 ? 'today' : n === 1 ? 'yesterday' : n < 31 ? `${n} days ago` : 'on ' + shortDay(d, now); };
 export const weekday = (d: Day) => ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][(num(d) + 4) % 7];
 /** Reads Czech, ISO and other common dates. Returns null when it isn't one. */
 export function readDate(s: string): Day | null {

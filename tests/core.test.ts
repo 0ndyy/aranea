@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { fmt, parseAmount } from '../src/core/money.ts';
+import { fmt, hideWhen, parseAmount } from '../src/core/money.ts';
 import { accountId, accountName, compareTxs, groupRows, joinTxs, readFile, readNumber, sameAccount, toTxs } from '../src/core/george.ts';
-import { readDate, shiftMonth, weekday } from '../src/core/dates.ts';
+import { ago, readDate, shiftMonth, weekday } from '../src/core/dates.ts';
 import { compute } from '../src/core/compute.ts';
 import { demo } from '../src/core/demo.ts';
 import { merge, type Kinds, type Rec, type Recs } from '../src/core/model.ts';
@@ -14,6 +14,10 @@ describe('typed amounts', () => {
     ['48+12.50 eur', '60.5 EUR'], ['1 200,50', '1200.5 CZK'], ['1.234,50 kč', '1234.5 CZK'], ['1,234.50 $', '1234.5 USD'], ['3*49', '147 CZK'], ['(10+5)*2 eur', '30 EUR'], ['100/4', '25 CZK'], ['120+', '120 CZK'], ['500,-', '500 CZK'], ['3 x 20', '60 CZK'], ['-20', '-20 CZK']])('%s', (a, b) => expect(p(a)).toBe(b));
   it.each(['', 'abc', '40 foo', '5/0', '10 20eur 5'])('rejects "%s"', a => expect(parseAmount(a, R).ok).toBe(false));
   it('shows symbols', () => { expect(s(fmt(-1200))).toBe('−1 200 Kč'); expect(fmt(24, 'USD')).toBe('$24.00'); expect(fmt(21, 'THB')).toBe('฿21.00'); expect(s(fmt(318000.4))).toBe('318 000 Kč'); expect(fmt(-0.2)).not.toContain('−'); expect(s(fmt(5, 'CZK', { sign: true }))).toBe('+5 Kč'); });
+});
+const demoSet = () => { const m: Recs = new Map(); merge(m, demo('2027-01-15')); return m; };
+describe('hidden amounts', () => {
+  it('turns every amount into dots, except public numbers', () => { hideWhen(() => true); try { expect([fmt(-1234), fmt(5, 'EUR', { sign: true }), s(fmt(80000))].join()).not.toMatch(/\d|−|\+/); expect(fmt(1, 'EUR', { open: true })).toBe('€1.00'); expect(JSON.stringify(summary(compute(demoSet(), '2027-01-15')))).not.toContain('•'); } finally { hideWhen(() => false); } });
 });
 const bytes = (t: string, enc = 'utf-8') => enc === 'utf-16le' ? new Uint8Array([0xff, 0xfe, ...new Uint8Array(Buffer.from(t, 'utf16le'))]) : new Uint8Array(Buffer.from(t));
 const HEAD = '"Datum zaúčtování","Název protiúčtu","Číslo protiúčtu","Částka","Měna","Zpráva pro příjemce"';
@@ -50,7 +54,7 @@ describe('George files', () => {
   it('money moved between George accounts is not spending', () => { const l: Rec[] = []; for (const g of groupRows([rowsOf(george([card, toSav, fromMain, build]))])) { const id = accountId(g, ''); l.push({ id, t: 'account', u: 1, by: 'a', v: { name: accountName(g), kind: 'bank', cur: 'CZK', number: g.own } }); for (const t of joinTxs(g.files, id, 1)) l.push({ id: t.id, t: 'tx', u: 1, by: 'a', v: t.v }); }
     const m: Recs = new Map(); merge(m, l); const x = compute(m, '2027-01-15'); expect(x.txs.filter(t => t.own).length).toBe(3); expect(x.txs.reduce((s, t) => s + t.spend, 0)).toBe(312.5); });
   it('uses the category from George only when the shop is unknown', () => { expect(fromBank('Restaurace | Nákup kartou')).toBe('Food'); expect(fromBank(' | Nákup kartou')).toBe(undefined); expect(fromBank(' | Převod mezi vlastními účty')).toBe(OWN); });
-  it('dates', () => { expect(readDate('3. 2. 2027')).toBe('2027-02-03'); expect(readDate('31.2.2027')).toBe(null); expect(shiftMonth('2027-01-31', 1)).toBe('2027-02-28'); expect(weekday('2026-12-29')).toBe('Tue'); });
+  it('dates', () => { expect(['2027-01-15', '2027-01-14', '2027-01-06', '2026-11-02'].map(d => ago(d, '2027-01-15'))).toEqual(['today', 'yesterday', '9 days ago', 'on 2 Nov']); expect(readDate('3. 2. 2027')).toBe('2027-02-03'); expect(readDate('31.2.2027')).toBe(null); expect(shiftMonth('2027-01-31', 1)).toBe('2027-02-28'); expect(weekday('2026-12-29')).toBe('Tue'); });
   it('shop names', () => { expect(merchantKey('ALBERT 0512 PRAHA 6')).toBe(merchantKey('Albert 0377 Brno')); expect(merchantKey('KARTA 4471')).not.toBe(merchantKey('KARTA 9912')); });
 });
 const rec = <T extends keyof Kinds>(t: T, id: string, v: Kinds[T]): Rec => ({ id, t, u: 1, by: 'a', v } as Rec);
