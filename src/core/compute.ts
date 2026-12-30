@@ -198,7 +198,7 @@ export type Money = ReturnType<typeof compute>;
 
 /** Money moved between the person's own accounts is neither income nor spending. */
 function findOwn(raw: { id: string; v: Tx }[], banks: { id: string; v: Account }[]): Set<string> {
-  const own = new Set<string>();
+  const own = new Set<string>(), votes = new Map<string, string[]>(), learn = (acc: string, no?: string) => { if (no && !banks.find(b => b.id === acc)?.v.number) votes.set(acc, [...votes.get(acc) ?? [], no]); };
   for (const t of raw) if (t.v.partner && banks.some(b => b.id !== t.v.acc && sameAccount(b.v.number, t.v.partner))) own.add(t.id);
   // The other side of a transfer: the same amount, opposite sign, another own account, within three days.
   const says = (v: Tx) => `${v.name} ${v.note ?? ''}`, kind = (v: Tx) => plain(`${says(v)} ${v.hint ?? ''}`), plus = raw.filter(t => t.v.amt > 0 && t.v.acc && !t.v.cat && (own.has(t.id) || !/\burok|interest/.test(kind(t.v)))), used = new Set<string>();
@@ -207,7 +207,10 @@ function findOwn(raw: { id: string; v: Tx }[], banks: { id: string; v: Account }
     const p = plus.filter(p => !used.has(p.id) && p.v.acc !== m.v.acc && p.v.cur === m.v.cur && Math.abs(p.v.amt + m.v.amt) < 0.005 && Math.abs(daysBetween(m.v.date, p.v.date)) <= 3
       && (!m.v.partner || own.has(m.id) || !banks.find(b => b.id === p.v.acc)?.v.number) && (!p.v.partner || own.has(p.id) || !known))
       .sort((a, b) => Math.abs(daysBetween(m.v.date, a.v.date)) - Math.abs(daysBetween(m.v.date, b.v.date)))[0];
-    if (p) { used.add(p.id); own.add(p.id); own.add(m.id); } }
+    if (p) { used.add(p.id); own.add(p.id); own.add(m.id); learn(p.v.acc, m.v.partner); learn(m.v.acc, p.v.partner); } }
+  // Two matching transfers to the same number show that it belongs to one of the person's accounts, so transfers whose other side isn't imported yet count too.
+  const mine = [...votes].flatMap(([acc, l]) => l.length > 1 && l.every(x => sameAccount(x, l[0])) ? [{ acc, no: l[0] }] : []);
+  for (const t of raw) if (t.v.partner && mine.some(x => x.acc !== t.v.acc && sameAccount(x.no, t.v.partner))) own.add(t.id);
   return own;
 }
 export type { Snap };

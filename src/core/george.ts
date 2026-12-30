@@ -5,7 +5,7 @@ import { readDate, type Day } from './dates.ts';
 import { plain } from './categories.ts';
 import type { Tx } from './model.ts';
 
-export type Field = 'date' | 'amt' | 'cur' | 'name' | 'partner' | 'note' | 'own' | 'origAmt' | 'origCur' | 'booked' | 'place' | 'ownName' | 'order' | 'noteMe' | 'memo' | 'type' | 'cat' | 'id';
+export type Field = 'date' | 'amt' | 'cur' | 'name' | 'partner' | 'note' | 'own' | 'origAmt' | 'origCur' | 'booked' | 'place' | 'ownName' | 'order' | 'noteMe' | 'memo' | 'type' | 'cat' | 'id' | 'acct' | 'acctName';
 export type Columns = Partial<Record<Field, number>>;
 export interface Row { date: Day; amt: number; cur: string; name: string; partner: string; note: string; own: string; ownName?: string; id?: string; hint?: string; orig?: { amt: number; cur: string } }
 export interface Read { ok: true; rows: Row[]; skipped: number; own: string }
@@ -20,19 +20,21 @@ const NAMES: Record<Field, string[]> = {
   name: ['nazev protiuctu', 'nazev protistrany', 'partner name', 'jmeno protistrany', 'nazev partnera', 'protistrana', 'partner', 'prijemce/platce', 'nazev'],
   place: ['misto pouziti karty', 'misto platby', 'misto transakce', 'nazev obchodnika', 'obchodnik', 'merchant name', 'merchant'],
   order: ['nazev prikazu/souhlasu', 'nazev prikazu', 'nazev souhlasu'],
-  ownName: ['nazev uctu', 'nazev vlastniho uctu', 'nazev meho uctu', 'account name', 'own account name'],
+  ownName: ['nazev vlastniho uctu', 'nazev meho uctu', 'own account name'],
+  // In George's export these two describe the other side of the payment, although they sound like the person's own account.
+  acct: ['cislo uctu', 'iban', 'ucet', 'account number'], acctName: ['nazev uctu', 'account name'],
   partner: ['cislo protiuctu', 'protiucet', 'iban protiuctu', 'partner iban', 'partner account number', 'iban protistrany', 'cislo uctu protistrany', 'ucet protistrany', 'protiucet iban'],
   note: ['zprava pro prijemce', 'message for recipient', 'popis', 'booking details', 'note', 'description', 'zprava', 'reference', 'booking info', 'informace k platbe'],
   noteMe: ['zprava pro me', 'message for me'], memo: ['poznamka', 'vlastni poznamka', 'my note'], type: ['typ transakce', 'typ platby', 'transaction type'], cat: ['kategorie', 'category'],
   id: ['id transakce', 'identifikace transakce', 'transaction id'],
-  own: ['vlastni cislo uctu', 'cislo vlastniho uctu', 'own account number', 'own iban', 'iban', 'cislo uctu', 'vlastni ucet', 'ucet', 'account number'],
+  own: ['vlastni cislo uctu', 'cislo vlastniho uctu', 'own account number', 'own iban', 'vlastni ucet'],
   origAmt: ['puvodni castka', 'castka v puvodni mene', 'original amount', 'castka platby', 'castka v cizi mene'],
   origCur: ['puvodni mena', 'original currency', 'mena platby', 'cizi mena'],
 };
 const clean = (s: string) => plain(s).replace(/[^a-z0-9/ ]/g, ' ').replace(/\s+/g, ' ').trim();
 export function findColumns(header: string[]): Columns {
   const h = header.map(clean), cols: Columns = {}, used = new Set<number>();
-  for (const f of ['id', 'ownName', 'order', 'place', 'noteMe', 'memo', 'type', 'cat', 'amt', 'origAmt', 'origCur', 'cur', 'partner', 'name', 'note', 'date', 'own'] as Field[])
+  for (const f of ['id', 'ownName', 'order', 'place', 'noteMe', 'memo', 'type', 'cat', 'amt', 'origAmt', 'origCur', 'cur', 'partner', 'name', 'note', 'date', 'own', 'acctName', 'acct'] as Field[])
     for (const pass of [(a: string, b: string) => a === b, (a: string, b: string) => b !== 'nazev' && b !== 'reference' && a.startsWith(b + ' ')])  // "Název ..." can be many things, so only a bare "Název" counts
       for (const n of NAMES[f]) { if (cols[f] !== undefined) break; const i = h.findIndex((x, j) => !used.has(j) && pass(x, n)); if (i >= 0) { cols[f] = i; used.add(i); } }
   return cols;
@@ -58,16 +60,21 @@ export function readFile(bytes: Uint8Array, columns?: Columns): Read | Unread {
   if (!columns) { hi = table.slice(0, 15).findIndex(r => { const c = findColumns(r); return c.date !== undefined && c.amt !== undefined; }); if (hi >= 0) cols = findColumns(table[hi]); }
   else hi = Math.max(0, widest(table));
   if (hi < 0) { const w = Math.max(0, widest(table)); return { ok: false, error: "I couldn't find the date and amount columns.", header: table[w] ?? [], sample: table.slice(w + 1, w + 4) }; }
-  const rows: Row[] = []; let skipped = 0; const at = (r: string[], f: Field) => cols[f] === undefined ? '' : r[cols[f]!] ?? '';
+  const rows: Row[] = []; let skipped = 0; const side = ownSide(table.slice(hi + 1), cols), at = (r: string[], f: Field) => cols[f] === undefined ? '' : r[cols[f]!] ?? '';
   for (const r of table.slice(hi + 1)) {
     const date = readDate(at(r, 'date')) ?? readDate(at(r, 'booked')), amt = readNumber(at(r, 'amt'));
     if (!date || amt === null) { skipped++; continue; }
     const cur = (at(r, 'cur') || at(r, 'amt').replace(/[^A-Za-zč]/g, '')).toUpperCase(), oa = readNumber(at(r, 'origAmt')), oc = at(r, 'origCur').toUpperCase();
-    const { num, words } = splitPartner(at(r, 'partner')), notes = [...new Set([at(r, 'note'), at(r, 'noteMe'), at(r, 'memo')].map(tidy).filter(Boolean))], id = tidy(at(r, 'id')), kind = [at(r, 'cat'), at(r, 'type')].map(tidy), hint = kind.some(Boolean) ? kind.join(' | ') : '';
-    rows.push(finish({ date, amt, cur, name: tidy(at(r, 'name')) || tidy(at(r, 'place')) || words || tidy(at(r, 'order')) || (notes[0] ?? '').slice(0, 60) || num || tidy(at(r, 'type')), partner: num, note: notes.join(' · '), own: tidy(at(r, 'own')), ownName: tidy(at(r, 'ownName')), ...(id ? { id } : {}), ...(hint ? { hint } : {}) }, oa, oc));
+    const acct = splitPartner(at(r, 'acct')), pa = splitPartner(at(r, 'partner')), other = side === 'acct' ? pa : acct.num ? { num: acct.num, words: acct.words || (side === 'partner' ? '' : pa.words) } : side === 'partner' ? acct : { num: pa.num, words: acct.words || pa.words }, { num, words } = other, own = tidy(at(r, 'own')) || (side === 'acct' ? acct.num : side === 'partner' ? pa.num : ''), notes = [...new Set([at(r, 'note'), at(r, 'noteMe'), at(r, 'memo')].map(tidy).filter(Boolean))], id = tidy(at(r, 'id')), kind = [at(r, 'cat'), at(r, 'type')].map(tidy), hint = kind.some(Boolean) ? kind.join(' | ') : '';
+    rows.push(finish({ date, amt, cur, name: tidy(at(r, 'name')) || (side === 'acct' ? '' : tidy(at(r, 'acctName'))) || tidy(at(r, 'place')) || words || tidy(at(r, 'order')) || (notes[0] ?? '').slice(0, 60) || num || tidy(at(r, 'type')), partner: num, note: notes.join(' · '), own, ownName: tidy(at(r, 'ownName')) || (side === 'acct' ? tidy(at(r, 'acctName')) : ''), ...(id ? { id } : {}), ...(hint ? { hint } : {}) }, oa, oc));
   }
   if (!rows.length) return { ok: false, error: 'There are no payments in this file.', header: table[hi], sample: table.slice(hi + 1, hi + 4) };
   return { ok: true, rows, skipped, own: rows.find(r => r.own)?.own ?? '' };
+}
+/** Which column, if any, holds the person's own account: the one with the same number on every row while the other one changes. A savings account that only ever trades with one other account gives no answer, and then neither counts. */
+function ownSide(rows: string[][], cols: Columns): 'acct' | 'partner' | null {
+  const nums = (f: Field) => rows.filter(r => r.length > 1).map(r => cols[f] === undefined ? '' : splitPartner(r[cols[f]!] ?? '').num), a = nums('acct'), b = nums('partner'), same = (l: string[]) => l.length > 2 && !!l[0] && l.every(x => x === l[0]), many = (l: string[]) => new Set(l.filter(Boolean)).size > 1;
+  return same(a) && many(b) ? 'acct' : same(b) && many(a) ? 'partner' : null;
 }
 const tidy = (s: string) => s.replace(/\s+/g, ' ').trim();
 /** "Protiúčet" can hold an account number, a name, or both. */
@@ -94,22 +101,31 @@ const split = (s: string) => { const t = s.replace(/\s/g, '').toUpperCase(), i =
 export function sameAccount(a?: string, b?: string): boolean { if (!a || !b) return false; const x = split(a), y = split(b); return x.no === y.no && (x.bank === y.bank || !x.bank || !y.bank); }
 export const tail = (own: string) => split(own).no.replace(/\D/g, '').slice(-4);
 
-// ---- several accounts and several files
-export interface Group { own: string; ownName: string; files: Row[][] }
-/** Sorts rows by the account they belong to, whether George gave one file per account or all in one. */
-export function groupRows(files: Row[][]): Group[] {
+// ---- several accounts: George makes one file for each
+export interface Group { file: string; own: string; ownName: string; files: Row[][] }
+/** One file is one account. Only files that name the same own number are put together. */
+export function groupRows(files: { name: string; rows: Row[] }[]): Group[] {
   const out: Group[] = [];
-  for (const rows of files) { const mine = new Map<Group, Row[]>(); let last: Group | undefined;
-    const first = rows.find(r => r.own || r.ownName);
-    for (const r0 of rows) { const r = r0.own || r0.ownName || !first ? r0 : first, nm = r.ownName ?? '';
-      let g = last && last.own === r.own && last.ownName === nm ? last : r.own ? out.find(g => sameAccount(g.own, r.own)) : nm ? out.find(g => !g.own && g.ownName === nm) : [...mine.keys()].find(g => !g.own && !g.ownName);
-      if (!g) { g = { own: r.own, ownName: nm, files: [] }; out.push(g); } last = g; mine.set(g, [...mine.get(g) ?? [], r0]); }
-    for (const [g, l] of mine) g.files.push(l); }
+  for (const f of files) { const all = new Set(f.rows.map(r => r.own).filter(Boolean)), own = all.size === 1 ? [...all][0] : '', g = own ? out.find(g => sameAccount(g.own, own)) : undefined; if (g) { g.files.push(f.rows); g.file += ', ' + f.name; } else out.push({ file: f.name, own, ownName: f.rows.find(r => r.ownName)?.ownName ?? '', files: [f.rows] }); }
   return out;
 }
-/** A name for a new account. George's own label is used only when it says what kind of account it is, never a person's name. */
-export function accountName(g: Pick<Group, 'own' | 'ownName'>): string { const n = plain(g.ownName); return /ucet|uct|spor|stavebn|konto|account|saving|kart/.test(n) ? g.ownName : g.own ? `Account ${tail(g.own)}` : ''; }
-export const accountId = (g: Pick<Group, 'own' | 'ownName'>, name: string) => 'acc:' + (g.own ? hash(split(g.own).no) : name === 'Main account' ? 'main' : name === 'Savings account' ? 'savings' : hash(plain(name)));
+export const KINDS = ['Main account', 'Savings account', 'Building savings'] as const;
+/** A first guess at what to call a new account, from the file's name and what's in it. The person can change it. */
+export function accountName(g: Group): string {
+  const n = plain(`${g.file} ${g.ownName}`), rows = g.files.flat(), has = (re: RegExp) => rows.filter(r => re.test(plain(`${r.name} ${r.note} ${r.hint ?? ''}`))).length;
+  if (/staveb/.test(n) || has(/statni podpor|stavebni spor/)) return KINDS[2]; if (/spori|savings/.test(n)) return KINDS[1]; if (/bezn|osobni/.test(n)) return KINDS[0];
+  return has(/\bkart(a|ou|y)\b|\bcard\b/) > 1 || rows.length > 40 ? KINDS[0] : has(/\burok/) ? KINDS[1] : '';
+}
+/** What stays the same in a file's name from one export to the next. */
+export const stem = (file: string) => plain(file).replace(/\.\w+$/, '').replace(/[\d\s_().-]+/g, ' ').trim();
+/** Which saved account a file belongs to: by its number, by payments already here, or by the file's name. */
+export function matchAccount(g: Group, accounts: { id: string; v: { number?: string; file?: string } }[], saved: { id: string; v: Tx }[]): string | undefined {
+  const by = accounts.find(a => sameAccount(a.v.number, g.own)); if (by) return by.id;
+  const hits = accounts.map(a => ({ id: a.id, n: compareTxs(joinTxs(g.files, a.id, 0), saved.filter(t => t.v.acc === a.id)).same })).sort((a, b) => b.n - a.n); if (hits[0]?.n && hits[0].n > (hits[1]?.n ?? 0)) return hits[0].id;
+  const digits = g.file.replace(/\D/g, ''), no = accounts.filter(a => { const d = a.v.number ? split(a.v.number).no.split('-')[1] : ''; return d && d.length > 5 && digits.includes(d); }); if (no.length === 1) return no[0].id;
+  const s = stem(g.file), named = s ? accounts.filter(a => a.v.file === s) : []; return named.length === 1 ? named[0].id : undefined;
+}
+export const accountId = (g: Pick<Group, 'own'>, name: string) => 'acc:' + (g.own ? hash(split(g.own).no) : name === KINDS[0] ? 'main' : name === KINDS[1] ? 'savings' : hash(plain(name)));
 const hash = (s: string) => { let a = 0xdeadbeef, b = 0x41c6ce57; for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); a = Math.imul(a ^ c, 2654435761); b = Math.imul(b ^ c, 1597334677); } a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909); b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909); return ((b >>> 0).toString(36) + (a >>> 0).toString(36)); };
 /** The same payment always gets the same id, so importing overlapping files never adds it twice. George's own transaction ID is used when the file has it. */
 export function toTxs(rows: Row[], acc: string, at: number): { id: string; v: Tx }[] {

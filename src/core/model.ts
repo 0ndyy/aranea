@@ -5,7 +5,8 @@ export interface Rec<T extends keyof Kinds = keyof Kinds> { id: string; t: T; u:
 
 export interface Account { name: string; kind: 'bank' | 'broker'; number?: string; cur: string; role?: 'main' | 'savings';
   /** What the bank showed on a day. Balances on other days are counted from here. `seen` = that day's payments already included. */
-  anchor?: { date: Day; amt: number; seen: string[]; at: number }; lastImport?: Day; dataTo?: Day }
+  anchor?: { date: Day; amt: number; seen: string[]; at: number }; lastImport?: Day; dataTo?: Day;
+  /** What its exported files are called, to recognise the next one. */ file?: string }
 export interface Tx { acc: string; date: Day; amt: number; cur: string; name: string; note?: string; partner?: string;
   /** What was paid in the shop's own currency, when it differs. */ orig?: { amt: number; cur: string }; cat?: string; noDoc?: boolean; src: 'george' | 'typed'; at?: number;
   /** George's transaction ID, and its category and type of payment. */ bid?: string; hint?: string }
