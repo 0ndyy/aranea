@@ -15,7 +15,8 @@ Preact 11, TypeScript, Vite. No server. English text, Czech crowns as the main c
 - `src/core/`: pure logic, no browser. `compute.ts` turns records into every number shown; `george.ts` reads bank exports; `money.ts` reads and prints amounts; `values.ts` reads an investment's past from any table; `summary.ts` is exactly what Claude may see.
 - `src/store/`: `app.ts` (state and actions), `crypto.ts`, `sync.ts`, `github.ts`, `db.ts`.
 - `src/ui/`: `hide.ts` (hiding amounts, shake), `screens.tsx`, `forms.tsx` (panels), `settings.tsx`, `start.tsx`, `graph.tsx` (`Plot` with the fine lines behind every graph, net worth, forecast), `charts.tsx` (month and year picker, spending charts, recap bars), `nav.ts` (`go` follows a link, `tab` is the phone's bottom bar), `style.css` (Silk colours are the variables at the top).
-- `src/ui/portfolio.tsx`: pies, one holding, what happened in the broker account.
+- `src/ui/place.tsx`: the page of one account, broker, pie, holding, shop or person. `open(id)` in `nav.ts` leads there; the ids are an account's record id, `bank`, `things`, `pension`, `where:X`, `pie:account:pie`, `hold:id`, `who:shop`. `track(id)` in `compute.ts` gives the same id its graph. `Tree` is the list that expands in place and leads deeper. Going back restores the page and how far it was scrolled; `closeSheet(leave)` also leaves the page of something just deleted.
+- `src/ui/portfolio.tsx`: pieces those pages share (gain, one row, what happened, orders). Investments treats every place the same, Trading 212 is only one of them.
 - `data-repo/`: what the private repository starts with, including the daily job (`daily.mjs` reads, `past.mjs` rebuilds the past). After changing it, copy it there by hand.
 
 ## How data works
@@ -29,7 +30,8 @@ Preact 11, TypeScript, Vite. No server. English text, Czech crowns as the main c
 
 ## Traps
 - Preact 11 doesn't add `px` to numbers in `style`. Write `h + 'px'`.
+- Place pages have a second `nav` (the way back). In tests use `nav.tabs` for the bottom bar.
 - The page has a strict content policy in `index.html`. A new outside address has to be added there.
 - Every GitHub Pages site of one account shares the same browser storage, so don't publish other people's code from this account.
 - A passkey must be made with `residentKey: 'required'`, and its key asked for even when the phone says nothing about it at creation. Otherwise fingerprint unlock fails on Android.
-- After UI changes run `npm run build`, `flow.mjs`, `layout.mjs` and look at the pictures from `shots.mjs`.
+- After UI changes run `npm run build`, `flow.mjs`, `pages.mjs`, `layout.mjs` and look at the pictures from `shots.mjs`.

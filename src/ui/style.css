@@ -56,6 +56,11 @@ table { width: 100%; border-collapse: collapse; } th, td { padding: 10px 6px; bo
 .tip { position: absolute; z-index: 1; display: flex; flex-direction: column; padding: 6px 10px; border-radius: 9px; background: #2A2E34; box-shadow: 0 0 0 1px var(--edge); white-space: nowrap; pointer-events: none; transform: translate(var(--x), calc(-100% - 14px)); } .tip.under { transform: translate(var(--x), 16px); }
 .big { font-size: 42px; line-height: 1.1; font-weight: 400; letter-spacing: -0.03em; white-space: nowrap; } .laptop .big { font-size: 48px; } number-flow { vertical-align: baseline; margin: -0.075em 0; } .big number-flow { margin: -0.2em 0; }
 .w1 { animation: line 620ms cubic-bezier(0.77, 0, 0.175, 1) backwards; } .w2 { animation: drop 560ms var(--out) 340ms backwards; } .w4 { animation: pop 260ms var(--out) 540ms backwards; }
+/* pages of single accounts and holdings */
+.way { display: flex; align-items: center; gap: 6px; min-width: 0; } .way button { min-height: 32px; flex: none; } .phone .way { margin: -8px 0 -6px; } .addp.solo { padding: 0 16px; flex: none; margin-left: 8px; }
+.tnode + .tnode { border-top: 1px solid var(--ln); } .tnode .hpart { flex: 1; min-width: 0; border-top: 0; } .tog { display: flex; align-items: center; justify-content: center; flex: none; width: 34px; height: 44px; margin-left: -10px; color: var(--mut); } .tog svg { transition: transform 200ms var(--out); } .tog[aria-expanded=true] svg { transform: rotate(90deg); } .tkids { margin-left: 6px; padding-left: 18px; border-left: 1px solid var(--edge); margin-bottom: 8px; }
+.tiles > :last-child:nth-child(odd) { grid-column: 1 / -1; }
+.ybars .hot { background: rgba(255,255,255,.05); }
 /* months, years and spending charts */
 .t17 { font-size: 17px; letter-spacing: -0.01em; } .t20 { font-size: 20px; letter-spacing: -0.02em; } .key { width: 12px; height: 3px; border-radius: 2px; flex: none; }
 .period { display: flex; align-items: center; gap: 8px; } .period .ib:first-child { margin-left: -12px; } .ptitle { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; font-size: 15px; font-weight: 500; white-space: nowrap; } .pseg { width: 128px; flex: none; } .ltop .period { gap: 16px; } .ltop .ptitle { min-width: 148px; justify-content: center; } .ltop .pseg { width: 150px; }

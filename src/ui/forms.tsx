@@ -9,11 +9,10 @@ import { accountId, accountName, compareTxs, groupRows, joinTxs, KINDS as ACCOUN
 import { compute, ruleKey, type HoldRow, type SubRow, type T } from '../core/compute.ts';
 import { isDemo, money, newId, now, patch, readFile, recs, remove, save, saveFile, type Draft } from '../store/app.ts';
 import { Amount, amounts, Btn, Chips, Danger, Field, Go, Icon, Line, readAmount, Seg, Text, Tick, typed } from './bits.tsx';
-import { closeSheet, deeper, go, openSheet, say } from './nav.ts';
-import { Gain, HoldFacts } from './portfolio.tsx';
+import { closeSheet, deeper, go, open, openSheet, say } from './nav.ts';
 import { readTable, valuesOf, type Table } from '../core/values.ts';
 
-const done = (m: string) => { closeSheet(); say(m); };
+const done = (m: string) => { closeSheet(); say(m); }, /** Also leaves the page of what was just deleted. */ gone = (m: string) => { closeSheet(true); say(m); };
 const Day = ({ l, v, on }: { l: string; v: string; on: (s: string) => void }) => <Field l={l}><input class="in" type="date" value={v} onInput={e => on(e.currentTarget.value)} /></Field>;
 const MAX = 10 * 1024 * 1024;
 function FilePick({ f, on, t = 'Add a photo or file' }: { f: File | null; on: (f: File | null) => void; t?: string }) {
@@ -23,8 +22,8 @@ function FilePick({ f, on, t = 'Add a photo or file' }: { f: File | null; on: (f
 const docFor = async (f: File | null, v: Omit<Kinds['doc'], 'file'>): Promise<Draft[]> => f ? [{ t: 'doc', id: newId('doc'), v: { ...v, file: await saveFile(f) } }] : [];
 
 export const add = {
-  menu: () => openSheet('Add', () => <div class="lines">{([['Import George CSV', money.value.todo.dataTo ? 'Data up to ' + shortDay(money.value.todo.dataTo) : 'Your bank payments', add.bank], ['Purchase', 'Paid in cash or another way', add.purchase], ['Thing I own', 'Laptop, camera, bike', add.thing], ['Investment', 'Anything outside Trading 212', add.invest], ['Document', 'Receipt, invoice, tax paper', () => add.doc()], ['Goal', 'Something to save for', () => add.goal()], ['Expected income', 'A summer job, a scholarship', () => add.income()]] as const).map(([a, s, on]) => <button type="button" class="line tap" style="padding:12px 0" onClick={on}><span class="col"><span class="t15 b">{a}</span><span class="t13 mut">{s}</span></span><Icon n="fwd" z={16} /></button>)}</div>),
-  purchase: () => openSheet('Add a purchase', () => <Purchase />), thing: () => openSheet('Add a thing I own', () => <Thing />), invest: () => openSheet('Add an investment', () => <Invest />),
+  menu: () => openSheet('Add', () => <div class="lines">{([['Import George CSV', money.value.todo.dataTo ? 'Data up to ' + shortDay(money.value.todo.dataTo) : 'Your bank payments', add.bank], ['Purchase', 'Paid in cash or another way', add.purchase], ['Thing I own', 'Laptop, camera, bike', add.thing], ['Investment', 'Anything outside Trading 212', () => add.invest()], ['Document', 'Receipt, invoice, tax paper', () => add.doc()], ['Goal', 'Something to save for', () => add.goal()], ['Expected income', 'A summer job, a scholarship', () => add.income()]] as const).map(([a, s, on]) => <button type="button" class="line tap" style="padding:12px 0" onClick={on}><span class="col"><span class="t15 b">{a}</span><span class="t13 mut">{s}</span></span><Icon n="fwd" z={16} /></button>)}</div>),
+  purchase: () => openSheet('Add a purchase', () => <Purchase />), thing: () => openSheet('Add a thing I own', () => <Thing />), invest: (where?: string) => openSheet('Add an investment', () => <Invest where={typeof where === 'string' ? where : ''} />),
   doc: (v?: { tx?: T }) => openSheet('Add a document', () => <Doc tx={v?.tx} />), goal: (id?: string) => openSheet(id ? 'Change the goal' : 'Add a goal', () => <Goal id={id} />), income: (id?: string) => openSheet(id ? 'Expected income' : 'Add expected income', () => <Income id={id} />),
   sub: () => openSheet('Add a subscription', () => <Sub />), bank: () => openSheet('Import George CSV', () => <Import />), cushion: () => openSheet('Your cushion', () => <Cushion />),
 };
@@ -38,9 +37,9 @@ function Thing() {
   const [n, setN] = useState(''), [a, setA] = useState(''), [d, setD] = useState(now.value), [f, setF] = useState<File | null>(null), p = readAmount(a);
   return <><Text l="Name" v={n} on={setN} ph="What is it?" /><Amount l="What it's worth" v={a} on={setA} /><Day l="Owned since" v={d} on={setD} /><FilePick f={f} on={setF} t="Add an invoice" /><Go t="Save" disabled={!n.trim() || !p || !d} on={async () => { const id = newId('thing'); await save([{ t: 'thing', id, v: { name: n.trim(), cur: p!.cur, amt: p!.amt, date: d } }, ...await docFor(f, { name: n.trim() + ' invoice', kind: 'Invoices', date: d, thing: id, amt: p!.amt, cur: p!.cur })]); done('Saved to things you own'); }} /></>;
 }
-const RISK: [Risk, string][] = [['low', 'Low'], ['medium', 'Medium'], ['high', 'High']];
-function Invest() {
-  const [n, setN] = useState(''), [w, setW] = useState(''), [a, setA] = useState(''), [c, setC] = useState(''), [r, setR] = useState<Risk>('medium'), p = readAmount(a), q = c.trim() ? readAmount(c) : null;
+export const RISK: [Risk, string][] = [['low', 'Low'], ['medium', 'Medium'], ['high', 'High']];
+function Invest({ where }: { where: string }) {
+  const [n, setN] = useState(''), [w, setW] = useState(where), [a, setA] = useState(''), [c, setC] = useState(''), [r, setR] = useState<Risk>('medium'), p = readAmount(a), q = c.trim() ? readAmount(c) : null;
   const cost = q && p ? (q.cur === p.cur ? q.amt : money.value.czk(q.amt, q.cur) / money.value.rate(p.cur)) : undefined;
   return <><Text l="Name" v={n} on={setN} ph="Conseq bonds" /><Text l="Where it is (optional)" v={w} on={setW} ph="Conseq" /><Amount l="Worth now" v={a} on={setA} /><Amount l="You put in (optional)" v={c} on={setC} /><div class="col g6"><span class="t13 mut">Risk</span><Seg label="Risk" items={RISK} value={r} on={setR} /></div>
     <Go t="Save" disabled={!n.trim() || !p || (!!c.trim() && !q)} on={async () => { await save([{ t: 'invest', id: newId('invest'), v: { name: n.trim(), ...(w.trim() ? { where: w.trim() } : {}), cur: p!.cur, risk: r, ...(cost !== undefined ? { cost: Math.round(cost * 100) / 100 } : {}), values: [{ date: now.value, amt: p!.amt }] } }]); done('Investment saved'); }} /></>;
@@ -71,30 +70,33 @@ function Cushion() { const m = money.value, [a, setA] = useState(m.cushion ? typ
 export const showTx = (id: string) => deeper(money.value.txs.find(t => t.id === id)?.name ?? 'Payment', () => <Tx id={id} />);
 function Tx({ id }: { id: string }) {
   const m = money.value, t = m.txs.find(x => x.id === id); const [every, setEvery] = useState(true); if (!t) return null;
-  const s = t.orig ?? t, acc = m.accounts.find(a => a.id === t.acc)?.v.name ?? 'Cash or other', byAcc = t.own && !!t.partner, key = byAcc ? ruleKey(t.partner) : t.key, same = m.txs.filter(x => (byAcc ? x.partner && ruleKey(x.partner) === key : x.key === t.key) && x.id !== t.id && !(recs.value.get(x.id)!.v as Kinds['tx']).cat).length, conv = s.cur === 'CZK' ? '' : '≈ ' + fmt(Math.abs(t.czk));
+  const s = t.orig ?? t, acc = m.accounts.find(a => a.id === t.acc)?.v.name ?? 'Cash or other', all = m.txs.filter(x => x.key === t.key).length, byAcc = t.own && !!t.partner, key = byAcc ? ruleKey(t.partner) : t.key, same = m.txs.filter(x => (byAcc ? x.partner && ruleKey(x.partner) === key : x.key === t.key) && x.id !== t.id && !(recs.value.get(x.id)!.v as Kinds['tx']).cat).length, conv = s.cur === 'CZK' ? '' : '≈ ' + fmt(Math.abs(t.czk));
   const pick = async (cat: string) => { const tx = recs.value.get(id)!.v as Kinds['tx']; if (every && (cat !== OWN || byAcc) && (!t.own || byAcc)) { const { cat: _, ...rest } = tx; await save([{ t: 'rule', id: 'rule:' + key, v: { key, cat } }, ...(tx.cat ? [{ t: 'tx', id, v: rest } as Draft] : [])]); } else await patch('tx', id, { cat }); say(`${t.name} is ${cat}`); };
   return <><div class="row sb base"><span class="fig">{fmt(s.amt, s.cur, { exact: true })}</span><span class="mut num">{conv}</span></div>
-    <div class="lines"><Line plain a="Date" b={shortDay(t.date)} /><Line plain a="Account" b={acc} /><Line plain a="Category" b={t.cat} />{t.cat === PENSION ? <Line plain a="Counted as" b="Pension savings, not spending" /> : null}{t.note ? <Line plain a="Note" b={<span class="any" style="white-space:normal">{t.note}</span>} /> : null}</div>
+    <div class="lines"><Line plain a="Date" b={shortDay(t.date)} /><Line plain a="Account" b={acc} on={t.acc ? () => open(t.acc) : undefined} />{all > 1 ? <Line plain a={`Everything with ${t.name}`} b={`${all} payments`} on={() => open('who:' + t.key)} /> : null}<Line plain a="Category" b={t.cat} />{t.cat === PENSION ? <Line plain a="Counted as" b="Pension savings, not spending" /> : null}{t.note ? <Line plain a="Note" b={<span class="any" style="white-space:normal">{t.note}</span>} /> : null}</div>
     <div class="col g8"><span class="b">{t.cat === NONE ? 'Which category fits?' : 'Change the category'}</span><Chips cats items={t.amt > 0 ? [...PICKS, 'Income'] : PICKS} value={t.cat as any} on={c => void pick(c)} />{t.typed ? null : <label class="row g8 t13 mut" style="min-height:32px"><input type="checkbox" checked={every} onChange={e => setEvery(e.currentTarget.checked)} style="width:18px;height:18px;accent-color:#ECEEF1" />Remember for {byAcc ? 'transfers with this account' : t.name}{same ? ` (${same} more)` : ''}</label>}</div>
     {t.docs.map(d => { const v = recs.value.get(d)?.v as Kinds['doc']; return <button type="button" class="note tap" key={d} onClick={() => showDoc(d)}><span class="row g8 b"><Icon n="docs" />{v.name}</span><span class="t12 mut">{shortDay(v.date)}</span></button>; })}
     <Btn on={() => add.doc({ tx: t })}><Icon n="docs" z={16} />Attach a receipt</Btn>{t.typed ? <Danger t="Delete this purchase" sure="Tap again to delete" on={async () => { await remove([id]); done('Purchase deleted'); }} /> : null}</>;
 }
-export const showDoc = (id: string) => openSheet((recs.value.get(id)?.v as Kinds['doc']).name, () => <DocView id={id} />);
+export const showDoc = (id: string) => deeper((recs.value.get(id)?.v as Kinds['doc']).name, () => <DocView id={id} />);
 function DocView({ id }: { id: string }) {
-  const v = recs.value.get(id)?.v as Kinds['doc']; const [url, setUrl] = useState(''), img = v.file?.type.startsWith('image/');
+  const v = recs.value.get(id)?.v as Kinds['doc']; const [url, setUrl] = useState(''), img = v.file?.type.startsWith('image/'), pay = money.value.txs.find(t => t.id === v.tx), thing = money.value.things.find(t => t.id === v.thing);
   const load = async () => { const b = await readFile(v.file!.id, v.file!.type); setUrl(URL.createObjectURL(b)); };
-  return <><div class="lines"><Line plain a="Kind" b={v.kind} /><Line plain a="Date" b={shortDay(v.date)} />{v.until ? <Line plain a="Until" b={shortDay(v.until)} /> : null}{v.amt ? <Line plain a="Amount" {...amounts(v.amt, v.cur!, { date: v.date })} /> : null}</div>
+  return <><div class="lines"><Line plain a="Kind" b={v.kind} /><Line plain a="Date" b={shortDay(v.date)} />{v.until ? <Line plain a="Until" b={shortDay(v.until)} /> : null}{v.amt ? <Line plain a="Amount" {...amounts(v.amt, v.cur!, { date: v.date })} /> : null}{pay ? <Line plain a="For the payment" b={pay.name} on={() => showTx(pay.id)} /> : null}{thing ? <Line plain a="Belongs to" b={thing.v.name} on={() => showThing(thing.id)} /> : null}</div>
     {v.file ? url ? <>{img ? <img src={url} alt={v.name} style="width:100%;border-radius:9px" /> : null}<a class="btn" href={url} download={v.file.name}>Save a copy</a></> : <Go solid={false} t="Open the file" busy="Unlocking" on={load} /> : <p class="t13 mut">No file, only this note.</p>}
     <Danger t="Delete this document" sure="Tap again to delete" on={async () => { await remove([id]); done('Document deleted'); }} /></>;
 }
-export const showHold = (h: HoldRow) => deeper(h.name, () => <Hold h={h} />);
-function Hold({ h: h0 }: { h: HoldRow }) {
-  const h = money.value.holds.find(x => x.id === h0.id) ?? h0, inv = h.typed ? recs.value.get(h.id)?.v as Kinds['invest'] : undefined, [a, setA] = useState(''), [d, setD] = useState(now.value), p = readAmount(a), risk = inv ? inv.risk : h.risk, tr = money.value.track(h.id), drawn = !!tr && tr.from < now.value; if (h.typed && !inv) return null;
-  return <><div class="row sb base wrap g8"><span class="row base g8">{drawn ? null : <span class="fig">{fmt(h.czk)}</span>}<span class="mut num">{h.cur === 'CZK' ? drawn ? 'Gain so far' : '' : fmt(h.value, h.cur)}</span></span>{h.gain !== undefined ? <span class="t13 b num"><Gain v={h.gain} of={h.czk} /></span> : null}</div>
-    <HoldFacts h={h} />
-    <div class="col g6"><span class="t13 mut">Risk</span><Seg label="Risk" items={RISK} value={risk ?? ('' as Risk)} on={r => void (inv ? patch('invest', h.id, { risk: r }) : save([{ t: 'risk', id: 'risk:' + h.id, v: { risk: r } }]))} /></div>
-    {inv ? <><Btn on={() => deeper('Its history from a file', () => <PastFile id={h.id} />)}><Icon n="docs" z={16} />Add its history from a file</Btn><Amount l={d === now.value ? 'Worth today' : `Worth on ${shortDay(d)}`} v={a} on={setA} ph={typed(h.value, h.cur)} /><Day l="Day" v={d} on={setD} /><Go t="Save the value" disabled={!p || !d || d > now.value} on={async () => { const amt = p!.cur === inv.cur ? p!.amt : Math.round(money.value.czk(p!.amt, p!.cur, d) / money.value.rate(inv.cur, d) * 100) / 100; await patch('invest', h.id, { values: [...inv.values.filter(v => v.date !== d), { date: d, amt }] }); done('Value saved'); }} />
-      <Btn on={async () => { await patch('invest', h.id, { values: [...inv.values.filter(v => v.date < now.value), { date: now.value, amt: 0 }] }); done('Moved to the past'); }}>I don't have this any more</Btn><Danger t="Delete it completely" sure="Tap again to delete it and its history" on={async () => { await remove([h.id]); done('Investment deleted'); }} /></> : <p class="t13 mut">Comes from Trading 212 once a day.</p>}</>;
+/** The page of one holding. */
+export const showHold = (h: HoldRow) => open('hold:' + h.id);
+/** Changing an investment the person typed in. */
+export const showChange = (id: string, file = false) => { const n = (recs.value.get(id)?.v as Kinds['invest']).name; if (file) openSheet('Its history from a file', () => <PastFile id={id} />); else openSheet(n, () => <Change id={id} />); };
+function Change({ id }: { id: string }) {
+  const inv = recs.value.get(id)?.v as Kinds['invest'] | undefined, has = inv ? [...inv.values].sort((a, b) => a.date < b.date ? 1 : -1)[0]?.amt ?? 0 : 0, [a, setA] = useState(''), [d, setD] = useState(now.value), [n, setN] = useState(inv?.name ?? ''), [w, setW] = useState(inv?.where ?? ''), [c, setC] = useState(inv?.cost === undefined ? '' : typed(inv.cost, inv.cur)), p = readAmount(a), q = c.trim() ? readAmount(c) : null; if (!inv) return null;
+  const own = (x: { amt: number; cur: string }, day = now.value) => x.cur === inv.cur ? x.amt : Math.round(money.value.czk(x.amt, x.cur, day) / money.value.rate(inv.cur, day) * 100) / 100;
+  return <><Amount l={d === now.value ? 'Worth today' : `Worth on ${shortDay(d)}`} v={a} on={setA} ph={typed(has, inv.cur)} /><Day l="Day" v={d} on={setD} /><Text l="Name" v={n} on={setN} /><Text l="Where it is (optional)" v={w} on={setW} ph="Conseq" /><Amount l="You put in (optional)" v={c} on={setC} />
+    <Go t="Save" disabled={!n.trim() || !d || d > now.value || (!!a.trim() && !p) || (!!c.trim() && !q)} on={async () => { await patch('invest', id, { name: n.trim(), where: w.trim() || undefined, cost: q ? own(q) : undefined, ...(p ? { values: [...inv.values.filter(v => v.date !== d), { date: d, amt: own(p, d) }] } : {}) }); done(p ? 'Value saved' : 'Saved'); }} />
+    <Btn on={() => deeper('Its history from a file', () => <PastFile id={id} />)}><Icon n="docs" z={16} />Add its history from a file</Btn>
+    <Btn on={async () => { await patch('invest', id, { values: [...inv.values.filter(v => v.date < now.value), { date: now.value, amt: 0 }] }); gone('Moved to the past'); }}>I don't have this any more</Btn><Danger t="Delete it completely" sure="Tap again to delete it and its history" on={async () => { await remove([id]); gone('Investment deleted'); }} /></>;
 }
 /** Past values of something the app can't read by itself, from any exported table. */
 function PastFile({ id }: { id: string }) {
@@ -106,20 +108,19 @@ function PastFile({ id }: { id: string }) {
       <Go t={`Add ${l.length} day${l.length === 1 ? '' : 's'}`} disabled={!l.length} on={async () => { const days = new Set(l.map(x => x.date)); await patch('invest', id, { values: [...v.values.filter(x => !days.has(x.date)), ...l.filter(x => x.date <= now.value)] }); done('History added'); }} /></> : null}</>;
 }
 /** Pension payments whose own account isn't imported. */
-export const showPension = () => { const p = money.value.pension; if (p?.acc) showAccount(p.acc); else openSheet('Pension savings', () => <PensionView />); };
-function PensionView() {
+export function PensionInfo() {
   const p = money.value.pension; if (!p) return null;
-  return <><div class="row sb base"><span class="fig">{fmt(p.now)}</span></div><p class="mut">Counted from the payments you sent there. Import the account's CSV from George to see its real value, and Aranea uses that instead.</p>{p.sent ? <div class="lines"><Line plain a="You sent" b={fmt(p.sent)} sub={p.month ? `about ${fmt(p.month)} a month` : undefined} /></div> : null}
-    <Btn solid on={add.bank}>Import George CSV</Btn>{p.id ? <Danger t="Delete the value I typed" sure="Tap again to delete it" on={async () => { await remove([p.id!]); done('Deleted'); }} /> : null}</>;
+  return <><p class="mut">Counted from the payments you sent there. Import the account's CSV from George to see its real value, and Aranea uses that instead.</p>{p.sent ? <div class="lines"><Line plain a="You sent" b={fmt(p.sent)} sub={p.month ? `about ${fmt(p.month)} a month` : undefined} /></div> : null}
+    <Btn on={add.bank}>Import George CSV</Btn>{p.id ? <Danger t="Delete the value I typed" sure="Tap again to delete it" on={async () => { await remove([p.id!]); say('Deleted'); }} /> : null}</>;
 }
-export const showThing = (id: string) => openSheet((recs.value.get(id)?.v as Kinds['thing']).name, () => <ThingView id={id} />);
+export const showThing = (id: string) => deeper((recs.value.get(id)?.v as Kinds['thing']).name, () => <ThingView id={id} />);
 function ThingView({ id }: { id: string }) {
   const v = recs.value.get(id)?.v as Kinds['thing']; const [a, setA] = useState(v ? typed(v.amt, v.cur) : ''), [end, setEnd] = useState(false), [d, setD] = useState(v?.gone ?? now.value), p = readAmount(a); if (!v) return null;
   return <><div class="lines"><Line plain a="Owned since" b={shortDay(v.date)} />{v.gone ? <Line plain a="Not yours since" b={shortDay(v.gone)} /> : null}{money.value.docs.filter(d => d.v.thing === id).map(d => <Line key={d.id} a={d.v.name} b={<Icon n="fwd" z={14} />} on={() => showDoc(d.id)} />)}</div><Amount l="What it's worth" v={a} on={setA} /><Go t="Save" disabled={!p} on={async () => { await patch('thing', id, { amt: p!.amt, cur: p!.cur }); done('Value updated'); }} />
     {v.gone ? <Btn on={async () => { await patch('thing', id, { gone: undefined }); done("It's back with your things"); }}>I have it again</Btn> : end ? <><Day l="Since when don't you have it?" v={d} on={setD} /><p class="t13 mut">Until that day it stays in your net worth and its graph.</p><Go t="Move it to the past" disabled={!d || d < v.date || d > now.value} on={async () => { await patch('thing', id, { gone: d }); done('Moved to the past'); }} /></> : <Btn on={() => setEnd(true)}>I don't own this any more</Btn>}
     <Danger t="Delete it completely" sure="Tap again to remove it from the past too" on={async () => { await remove([id]); done('Deleted'); }} /></>;
 }
-export const showSub = (s: SubRow) => openSheet(s.name, () => <><div class="row sb base"><span class="fig">{fmt(s.amt, s.cur)}</span><span class="mut">{s.every === 'month' ? 'every month' : 'once a year'}</span></div><div class="lines"><Line plain a="Next" b={shortDay(s.next)} /></div>{s.found ? <><p class="t13 mut">Found in your payments, because it repeats.</p><Btn on={async () => { await save([{ t: 'sub', id: 'subhide:' + s.key, v: { key: s.key, name: s.name, amt: s.amt, cur: s.cur, every: s.every, next: s.next, hidden: true } }]); done('Hidden'); }}>This isn't a subscription</Btn></> : <Danger t="Delete" sure="Tap again to delete" on={async () => { await remove([s.id!]); done('Deleted'); }} />}</>);
+export const showSub = (s: SubRow) => openSheet(s.name, () => <><div class="row sb base"><span class="fig">{fmt(s.amt, s.cur)}</span><span class="mut">{s.every === 'month' ? 'every month' : 'once a year'}</span></div><div class="lines"><Line plain a="Next" b={shortDay(s.next)} />{s.found ? <Line plain a="Every payment so far" b={fmt(-money.value.txs.filter(t => t.key === s.key).reduce((a, t) => a + t.czk, 0))} on={() => open('who:' + s.key)} /> : null}</div>{s.found ? <><p class="t13 mut">Found in your payments, because it repeats.</p><Btn on={async () => { await save([{ t: 'sub', id: 'subhide:' + s.key, v: { key: s.key, name: s.name, amt: s.amt, cur: s.cur, every: s.every, next: s.next, hidden: true } }]); done('Hidden'); }}>This isn't a subscription</Btn></> : <Danger t="Delete" sure="Tap again to delete" on={async () => { await remove([s.id!]); done('Deleted'); }} />}</>);
 export const showAccount = (id: string) => openSheet((recs.value.get(id)?.v as Kinds['account']).name, () => <Acc id={id} />);
 function Acc({ id }: { id: string }) {
   const v = recs.value.get(id)?.v as Kinds['account'], m = money.value, src = m.sources.find(s => s.id === id), [n, setN] = useState(v?.name ?? ''), [num, setNum] = useState(v?.number ?? ''), [a, setA] = useState(''), p = a.trim() ? readAmount(a) : null; if (!v) return null;
@@ -131,7 +132,7 @@ function Acc({ id }: { id: string }) {
     <Text l="Name" v={n} on={setN} /><Text l="Account number" v={num} on={setNum} ph="19-2000145399/0800" />
     {v.kind === 'bank' ? <label class="row g8 t13 mut" style="min-height:32px"><input type="checkbox" checked={m.penAcc.has(id)} onChange={e => void patch('account', id, { pension: e.currentTarget.checked })} style="width:18px;height:18px;accent-color:#ECEEF1" />This is pension savings, not money to spend</label> : null}
     <Go t={p ? 'Save the balance' : 'Save'} disabled={!n.trim() || (!!a.trim() && !p)} on={() => keep(p?.amt)} />
-    <Danger t="Delete this account" sure={`Tap again to delete it with ${count} payments`} on={async () => { await remove([id, ...ids]); done('Account deleted'); }} /></>;
+    <Danger t="Delete this account" sure={`Tap again to delete it with ${count} payments`} on={async () => { await remove([id, ...ids]); gone('Account deleted'); }} /></>;
 }
 
 // ---- payments without a category
