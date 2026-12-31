@@ -4,6 +4,7 @@
 //   daily/<date>.json                                    written by the daily job; may only hold investments, their past and rates
 //   files/<id>                                           documents
 //   summary.json                                         only if Claude's access is switched on
+//   trading212.json                                      today's holdings for Claude, written by the daily job; emptied here when access is off
 import type { Rec, Recs } from '../core/model.ts';
 import { b64, open, seal, signature, unb64, utf8, toText, verified, type Secrets } from './crypto.ts';
 import type { GitHub } from './github.ts';
@@ -49,7 +50,9 @@ export async function sync(gh: GitHub, p: Port): Promise<Result> {
   const ids = [...st.pending], recs = ids.flatMap(id => p.recs.get(id) ?? []);
   if (recs.length) { const path = opName(p.dev); await gh.write(path, await pack(path, recs, p.secrets)); const times = new Map(recs.map(r => [r.id, r.u])); st.pending = st.pending.filter(id => !times.has(id) || p.recs.get(id)!.u !== times.get(id)); sent = recs.length; }
   await p.save(st);
-  if (p.summary !== undefined) { const old = list.get('summary.json'); const same = old && p.summary && toText(await gh.read(old)) === p.summary; if (!same && (p.summary || old)) await gh.write('summary.json', utf8(p.summary ?? '{"off":true}'), old); }
+  const show = async (path: string, text: string | null) => { const old = list.get(path), want = text ?? '{"off":true}'; if ((text || old) && !(old && toText(await gh.read(old)) === want)) await gh.write(path, utf8(want), old); };
+  if (p.summary !== undefined) await show('summary.json', p.summary);
+  if (p.summary === null) await show('trading212.json', null);
   // many small files become one now and then
   const small = fresh.length ? [] : [...list.keys()].filter(x => /^(ops|base|daily)\//.test(x) && st.seen[x]);
   if (small.length > SQUASH_AT && !bad.length && !st.pending.length) { const path = `base/${Date.now()}-${p.dev}.json`; try { const data = await pack(path, [...p.recs.values()], p.secrets); await gh.swap(async () => ({ add: [{ path, data }], remove: small })); } catch { /* another device was writing; next time */ } }

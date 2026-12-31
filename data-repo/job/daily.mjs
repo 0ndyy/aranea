@@ -1,5 +1,6 @@
 // Runs once a day on GitHub. Reads Trading 212 (only reads: every call here is a GET), exchange rates and public prices,
 // locks the result with the public key, signs it and saves it in daily/. It can't unlock anything.
+// While Claude's access is on in the app, today's holdings are also saved unlocked in trading212.json.
 import { Encrypter } from 'age-encryption';
 import { createHash, createPrivateKey, sign as edSign } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -30,7 +31,7 @@ async function pages(f, path, headers, full) {
 }
 /** @param full also read everything that ever happened and work out the value of past days */
 export async function collect({ key, secret, now = new Date(), f = fetch, full = false }) {
-  const date = dayOf(now), u = now.getTime(), recs = [], past = [], notes = [], rec = (t, id, v) => ({ id, t, u, by: 'job', v });
+  const date = dayOf(now), u = now.getTime(), recs = [], past = [], notes = []; let open = null; const rec = (t, id, v) => ({ id, t, u, by: 'job', v });
   if (key && secret) {
     const headers = { Authorization: 'Basic ' + Buffer.from(`${key}:${secret}`).toString('base64') }, api = T212 + '/api/v0/equity', lacks = [];
     const sum = await read(f, `${api}/account/summary`, headers), pos = await read(f, `${api}/positions`, headers), cur = sum.currency;
@@ -45,7 +46,9 @@ export async function collect({ key, secret, now = new Date(), f = fetch, full =
     const one = async (what, path, make) => extra(what, async () => (await pages(f, `/api/v0/equity/history/${path}`, headers, full)).flatMap(x => { const a = make(x); return a ? [{ ...a, isin: x.order?.instrument?.isin ?? x.instrument?.isin }] : []; }), null);
     const orders = await one('Past orders', 'orders', fromOrder), dividends = await one('Dividends', 'dividends', fromDividend), moves = await one('Deposits', 'transactions', fromMove);
     const acts = [...new Map([...orders ?? [], ...dividends ?? [], ...moves ?? []].map(a => [a.id, a])).values()];
-    recs.push(rec('snap', `snap:t212:${date}`, { acc: 't212', date, cur, total, items, ...(pies?.length ? { pies } : {}), ...(waiting?.length ? { waiting } : {}), ...(lacks.length ? { lacks } : {}) }));
+    const snap = { acc: 't212', date, cur, total, items, ...(pies?.length ? { pies } : {}), ...(waiting?.length ? { waiting } : {}), ...(lacks.length ? { lacks } : {}) };
+    recs.push(rec('snap', `snap:t212:${date}`, snap));
+    open = readable({ ...snap, pies }, new Map(pos.map(p => [p.instrument.ticker, p.instrument.isin])), now);
     (full ? past : recs).push(...acts.map(a => rec('act', a.id, a.v)));
     if (full && orders && moves && acts.length) await extra('Past values', async () => {
       const from = acts.map(a => a.v.date).sort()[0], quiet = async url => { if (!f.quick) await wait(700); return read(f, url, { 'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64)', Accept: 'application/json' }, 2); };
@@ -62,8 +65,21 @@ export async function collect({ key, secret, now = new Date(), f = fetch, full =
     const j = await read(f, `https://api.frankfurter.dev/v1/latest?base=CZK&symbols=${CODES}`, {}, 2), rates = Object.fromEntries(Object.entries(j.rates).filter(([, r]) => r > 0).map(([c, r]) => [c, Math.round(1e6 / r) / 1e6]));
     recs.push(rec('rate', `rate:${j.date}`, { date: j.date, rates, src: 'ECB' }));
   } catch (e) { notes.push('Exchange rates: ' + e.message); }
-  return { date, recs, past, notes };
+  return { date, recs, past, notes, open };
 }
+const r2 = x => Math.round(x * 100) / 100;
+/** What Claude may read about one day at Trading 212: holdings and pies, no orders, payments or account number. */
+export function readable({ cur, total, items, pies }, isins, now) {
+  return {
+    about: `Trading 212 holdings, written by the nightly job. Read-only. Amounts are in ${cur} unless a holding names another currency.`,
+    read: now.toISOString(), currency: cur, total: r2(total), cash: r2(items.filter(i => i.cash).reduce((a, i) => a + i.value, 0)),
+    holdings: items.filter(i => !i.cash).map(i => ({ ticker: i.id, isin: isins.get(i.id) ?? null, name: i.name, shares: i.qty ?? null, currency: i.cur, value: r2(i.value), cost: r2(i.cost), gain: r2(i.value - i.cost) })),
+    // null when pies could not be read, which is not the same as having none
+    pies: pies && pies.map(p => ({ name: p.name, value: r2(p.value), cost: r2(p.cost), parts: p.items.map(i => ({ ticker: i.id, value: r2(i.value), cost: r2(i.cost) })) })),
+  };
+}
+/** Claude's access is on when the app has left a summary that isn't switched off. */
+export const allowed = text => { try { const s = JSON.parse(text); return !!s && typeof s === 'object' && !s.off; } catch { return false; } };
 export async function lock(path, recs, recipient, signKey) {
   const e = new Encrypter(); e.addRecipient(recipient);
   const data = await e.encrypt(JSON.stringify({ v: 1, recs }));
@@ -78,11 +94,14 @@ async function main() {
   // the past is read again once a week, and whenever the person starts the job by hand
   const dir = new URL('daily/', root); mkdirSync(dir, { recursive: true });
   const old = readdirSync(dir).filter(n => /^history-\d{4}-\d\d-\d\d\.json$/.test(n)), full = process.env.GITHUB_EVENT_NAME === 'workflow_dispatch' || !old.some(n => Date.now() - Date.parse(n.slice(8, 18)) < 6.5 * 864e5);
-  const { date, recs, past, notes } = await collect({ key: process.env.T212_KEY?.trim(), secret: process.env.T212_SECRET?.trim(), full });
+  const { date, recs, past, notes, open } = await collect({ key: process.env.T212_KEY?.trim(), secret: process.env.T212_SECRET?.trim(), full });
   notes.forEach(n => console.log(n));
   const recipient = JSON.parse(readFileSync(pub, 'utf8')).recipient, put = async (name, l) => writeFileSync(new URL(name, dir), await lock('daily/' + name, l, recipient, process.env.JOB_SIGN_KEY.trim()));
   if (recs.length) await put(`${date}.json`, recs);
   if (past.length) { for (const n of old) rmSync(new URL(n, dir)); await put(`history-${date}.json`, past); }
+  const file = new URL('trading212.json', root), sum = new URL('summary.json', root);
+  if (!existsSync(sum) || !allowed(readFileSync(sum, 'utf8'))) { if (existsSync(file)) writeFileSync(file, '{"off":true}'); }
+  else if (open) writeFileSync(file, JSON.stringify(open, null, 1));
   console.log('Saved.'); // never print amounts: logs aren't encrypted
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main().catch(e => { console.error(e.message); process.exit(1); });

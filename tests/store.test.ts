@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as C from '../src/store/crypto.ts';
 import type { Rec } from '../src/core/model.ts';
 // @ts-ignore plain JS
-import { collect, lock as jobLock } from '../data-repo/job/daily.mjs';
+import { allowed, collect, lock as jobLock } from '../data-repo/job/daily.mjs';
 
 /** A pretend GitHub repository. */
 class Repo { files = new Map<string, Uint8Array>(); private = true; fail = 0; writes = 0; empty = true;
@@ -74,7 +74,9 @@ describe('two devices', () => {
   it('shares the summary only when switched on, and takes it back', async () => {
     const a = await device(); await a.boot(); await a.create(PASS, C.newRecovery()); await a.connect(remote); expect(repo.files.has('summary.json')).toBe(false);
     await a.patch('settings', 'settings', { claude: true }); await a.syncNow(); expect(JSON.parse(C.toText(repo.files.get('summary.json')!)).netWorth).toBeTruthy(); const w = repo.writes; await a.syncNow(); expect(repo.writes).toBe(w);
+    repo.files.set('trading212.json', C.utf8('{"total":1}')); await a.syncNow(); expect(C.toText(repo.files.get('trading212.json')!)).toBe('{"total":1}'); expect(a.syncing.value.bad).toBe(0);
     await a.patch('settings', 'settings', { claude: false }); await a.syncNow(); expect(C.toText(repo.files.get('summary.json')!)).toBe('{"off":true}');
+    expect(C.toText(repo.files.get('trading212.json')!)).toBe('{"off":true}'); const off = repo.writes; await a.syncNow(); expect(repo.writes).toBe(off);
   }, 60000);
 });
 describe('new keys', () => {
@@ -114,5 +116,12 @@ describe('daily job', () => {
     repo.files.set(path, C.utf8(await jobLock(path, [...recs, { id: 'thing:7', t: 'thing', u: 1, by: 'job', v: {} }], recipient, a.jobKeys.value!.sign))); await a.syncNow(); expect(a.syncing.value).toMatchObject({ error: '', bad: 0 });
     expect(a.recs.value.has('snap:t212:2027-01-04')).toBe(true); expect(a.recs.value.has('thing:7')).toBe(false);
   }, 60000);
+  it('leaves Claude holdings with tickers and share counts, and nothing about orders', async () => {
+    const more: Record<string, unknown> = { ...answers, '/api/v0/equity/orders': [{ id: 987, ticker: 'VWCEd_EQ', side: 'BUY', quantity: 3, type: 'LIMIT' }] }, f: any = async (u: string) => new Response(JSON.stringify(more[new URL(u).pathname] ?? [])); f.quick = true;
+    const { open, recs } = await collect({ key: 'k', secret: 's', now: new Date('2027-01-04T21:30:00Z'), f }); expect(recs[0].v.waiting).toHaveLength(1);
+    expect(open).toMatchObject({ read: '2027-01-04T21:30:00.000Z', currency: 'EUR', total: 115, cash: 15, pies: [], holdings: [{ ticker: 'VWCEd_EQ', name: 'Vanguard', shares: 2, value: 100, cost: 80, gain: 20 }] }); expect(JSON.stringify(open)).not.toMatch(/987|LIMIT|limit/);
+    expect((await collect({ now: new Date(), f })).open).toBe(null);
+    expect(['{"netWorth":{}}', '{"off":true}', '', 'null'].map(allowed)).toEqual([true, false, false, false]);
+  });
   it('explains a refused key without printing it', async () => { const f: any = async () => new Response('', { status: 401 }); f.quick = true; await expect(collect({ key: 'SECRETKEY', secret: 's', f })).rejects.toThrow(/^(?!.*SECRETKEY).*did not accept/); });
 });
