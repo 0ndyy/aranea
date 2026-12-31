@@ -4,7 +4,7 @@ import { addPasskey, changePass, changeRecovery, connect, disconnect, eraseDevic
 import { canPasskey, newPassphrase, newRecovery, tidyCode, tidyPass, weakPass } from '../store/crypto.ts';
 import { Btn, Card, Danger, Go, Head, Line, Seg, Text } from './bits.tsx';
 import { closeSheet, openSheet, say } from './nav.ts';
-import { HARD, motion } from './hide.ts';
+import { buzz, HARD, motion } from './hide.ts';
 
 const passkeyOk = signal(false); void canPasskey().then(x => { passkeyOk.value = x; }).catch(() => {});
 /** Set when the browser offers to install the app. */
@@ -47,9 +47,14 @@ function ShakeTest() {
   const [, tick] = useState(0), start = useState(() => ({ n: motion.n, at: Date.now(), top: 0, shakes: motion.shakes }))[0]; useEffect(() => { const t = setInterval(() => tick(x => x + 1), 80); return () => clearInterval(t); }, []);
   const got = motion.n > start.n, late = !got && Date.now() - start.at > 1500; start.top = Math.max(start.top * 0.97, got ? motion.force : 0); const ok = motion.shakes > start.shakes;
   return <><p>{ok ? 'It works. Amounts hide and show with each shake.' : late ? 'The browser gives Aranea no motion data.' : got ? 'Shake the phone back and forth a few times. The bar has to reach the end.' : 'Listening'}</p>{late ? null : <span class="shake" aria-hidden="true"><i style={{ transform: `scaleX(${Math.min(1, start.top / HARD)})` }} /></span>}
-    {late ? <ol style="margin:0;padding-left:20px;line-height:1.6" class="t13"><li>Open Chrome, tap the three dots, then Settings.</li><li>Open Site settings, then Motion sensors, and turn them on.</li><li>Close Aranea completely and open it again.</li></ol> : <p class="t13 mut">Nothing moves in the bar? Then the sensor is off for this site: Chrome, Settings, Site settings, Motion sensors.</p>}</>;
+    {late ? <ol style="margin:0;padding-left:20px;line-height:1.6" class="t13"><li>Open Chrome, tap the three dots, then Settings.</li><li>Open Site settings, then Motion sensors, and turn them on.</li><li>Close Aranea completely and open it again.</li></ol> : <p class="t13 mut">Nothing moves in the bar? Then the sensor is off for this site: Chrome, Settings, Site settings, Motion sensors.</p>}<BuzzTest /></>;
 }
-export const showShakeTest = () => openSheet('Test the shake', () => <ShakeTest />);
+function BuzzTest() {
+  const [r, set] = useState<ReturnType<typeof buzz>>();
+  return <><div class="row"><Btn on={() => set(buzz())}>Try the vibration</Btn></div>{!r ? null : r !== 'sent' ? <p class="t13" role="status">{r === 'none' ? "This browser can't make the phone vibrate. Chrome on Android can." : 'The browser refused to vibrate. Close Aranea completely, open it again and try once more.'}</p>
+    : <div class="col g6 t13" role="status"><span>The browser accepted it, so you should have felt two pulses. If you felt nothing, the phone is holding it back:</span><ol style="margin:0;padding-left:20px;line-height:1.6"><li>Turn silent mode off. Chrome never vibrates in it, but the vibrate mode is fine.</li><li>In the phone's settings, search for "vibration". Turn vibration on, along with touch feedback and media vibration, and raise their strength.</li><li>Turn battery saver off.</li></ol></div>}</>;
+}
+export const showShakeTest = () => openSheet('Test shake and vibration', () => <ShakeTest />);
 export function Security() {
   const m = money.value; if (isDemo.value) return null; const [e, setE] = useState('');
   return <Card cls="pad16"><Head t="Lock"><Btn on={lock}>Lock now</Btn></Head><div class="col g6"><span class="t13 mut">Lock by itself after</span><Seg label="Lock after" items={[['1', '1 min'], ['5', '5 min'], ['30', '30 min']]} value={String(m.settings.lockMin ?? 5)} on={k => void patch('settings', 'settings', { lockMin: +k })} /></div>

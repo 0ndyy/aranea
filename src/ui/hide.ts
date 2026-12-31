@@ -23,8 +23,10 @@ export function shakeFinder(on: () => void) {
 export const canShake = () => 'DeviceMotionEvent' in window && matchMedia('(pointer: coarse)').matches;
 /** What the motion sensor said last, for the shake test. `n` counts its messages. */
 export const motion = { n: 0, force: 0, shakes: 0 };
+/** Two strong pulses: one short one is lost while the hand is still shaking. Chrome says no only before the first tap on the page; a phone set to stay quiet swallows it without a word. */
+export const buzz = (): 'none' | 'refused' | 'sent' => !('vibrate' in navigator) ? 'none' : navigator.vibrate([120, 70, 180]) ? 'sent' : 'refused';
 export function watchShake() {
-  const find = shakeFinder(() => { if (phase.value !== 'open') return; motion.shakes++; toggleHidden(true); navigator.vibrate?.(30); });
+  const find = shakeFinder(() => { if (phase.value !== 'open') return; motion.shakes++; toggleHidden(true); buzz(); });
   // Gravity is taken off by following the slow part of the movement. Some phones also give a reading without gravity, but on others it's empty or always zero, so the stronger of the two counts.
   let g: [number, number, number] | null = null;
   addEventListener('devicemotion', e => { const b = e.accelerationIncludingGravity, a = e.acceleration; let v: [number, number, number] = [a?.x ?? 0, a?.y ?? 0, a?.z ?? 0];
