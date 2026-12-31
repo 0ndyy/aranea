@@ -6,13 +6,13 @@ Preact 11, TypeScript, Vite. No server. English text, Czech crowns as the main c
 - This repository is public. Only code and made-up numbers, never real data, keys, repository tokens or exports.
 - The app is read-only towards banks and brokers: no payments, orders or account edits.
 - Trading 212 keys live only as secrets of the private data repository. The app never sees them.
-- Claude may read `summary.json` in the data repository and never writes there.
+- Claude may read `summary.json` and `trading212.json` in the data repository and never writes there.
 - Amount fields accept `40kc`, `15eur`, `55$`, `21bht`, `120+45`. Show symbols, not codes.
 - Own transfers between accounts never count as spending or income. Pension savings don't either: the bank runs them, so they have their own place in the net worth (`group: 'pension'`) and never join the person's investments.
 - Colours carry meaning: `KIND_COLORS` for kinds of money, `COLORS` for categories (check changes for colour blindness), green for money in, orange for money out, amber only for "now" and "look here".
 
 ## Where things are
-- `src/core/`: pure logic, no browser. `compute.ts` turns records into every number shown; `george.ts` reads bank exports; `money.ts` reads and prints amounts; `values.ts` reads an investment's past from any table; `summary.ts` is exactly what Claude may see.
+- `src/core/`: pure logic, no browser. `compute.ts` turns records into every number shown; `george.ts` reads bank exports; `money.ts` reads and prints amounts; `values.ts` reads an investment's past from any table; `summary.ts` is what Claude may see from the app; `readable()` in `daily.mjs` is what it may see from the nightly job. Both follow the same switch.
 - `src/store/`: `app.ts` (state and actions), `crypto.ts`, `sync.ts`, `github.ts`, `db.ts`.
 - `src/ui/`: `hide.ts` (hiding amounts, shake), `screens.tsx`, `forms.tsx` (panels), `settings.tsx`, `start.tsx`, `graph.tsx` (`Plot` with the fine lines behind every graph, net worth, forecast), `charts.tsx` (month and year picker, spending charts, recap bars), `nav.ts` (`go` follows a link, `tab` is the phone's bottom bar), `style.css` (Silk colours are the variables at the top).
 - `src/ui/place.tsx`: the page of one account, broker, pie, holding, shop or person. `open(id)` in `nav.ts` leads there; the ids are an account's record id, `bank`, `things`, `pension`, `where:X`, `pie:account:pie`, `hold:id`, `who:shop`, `paid` (dividends and interest from every place). `track(id)` in `compute.ts` gives the same id its graph. `Tree` is the list that expands in place and leads deeper. Going back restores the page and how far it was scrolled; `closeSheet(leave)` also leaves the page of something just deleted.

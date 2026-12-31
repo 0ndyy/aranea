@@ -28,6 +28,7 @@ jobs:
           git config user.name aranea-daily
           git config user.email aranea-daily@users.noreply.github.com
           git add daily
+          if [ -e trading212.json ]; then git add trading212.json; fi
           git diff --cached --quiet && exit 0
           git commit -qm "Daily update"
           git pull -q --rebase
