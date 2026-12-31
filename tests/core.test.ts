@@ -149,7 +149,8 @@ describe('dividends and interest', () => {
     const card = { hint: 'Nezatříděné příjmy|Platba kartou' };
     expect([cat(t('a', '2027-01-10', 'Zalando', 20)), cat(t('a', '2027-01-10', 'Neznámý obchod', 20, card)), cat(t('a', '2027-01-10', 'Obchod', 20, { note: 'vrácení zboží' })), cat(t('a', '2027-01-10', 'Obchod', 20, { hint: '|Refundace' }))]).toEqual(Array(4).fill('Refunds'));
     expect([cat(t('a', '2027-01-10', 'Finanční úřad', 20, { note: 'vratka přeplatku na dani' })), cat(t('a', '2027-01-10', 'Petr Vzor', 20, { note: 'vrácení půjčky', partner: '9/0800', hint: '|Příchozí úhrada' })), cat(t('a', '2027-01-10', 'Zalando', -20, card)), cat(t('a', '2027-01-10', 'Firma', 20))]).toEqual(['Income', 'Friends and family', 'Clothes', 'Income']);
-    const q = of(acc('main', 'Main'), t('a', '2027-01-09', 'Zalando', -900), t('b', '2027-01-10', 'Zalando', 300, card)).month('2027-01'); expect([q.spent, q.income, q.refunds, q.cats]).toEqual([600, 0, 300, [{ name: 'Clothes', amt: 900 }]]);
+    const q = of(acc('main', 'Main'), t('a', '2027-01-09', 'Zalando', -900), t('b', '2027-01-10', 'Zalando', 300, card)).month('2027-01'); expect([q.spent, q.income, q.refunds, q.cats, q.refunders.map(x => [x.name, x.n, x.amt])]).toEqual([600, 0, 300, [{ name: 'Clothes', amt: 900 }], [['Zalando', 1, 300]]]);
+    expect(of(acc('main', 'Main'), t('a', '2027-01-09', 'Zalando', -900), t('b', '2027-01-10', 'Zalando', 300, card)).changes('2027-01-01', '2027-01-15').rows.map(r => [r.name, r.amt])).toEqual([['Refunds', 300], ['Spending', -900]]);
   });
   it('a transfer between own accounts stays a transfer, whatever its note says', () => { const c = of(acc('main', 'Main', { number: '1/0800' }), acc('sav', 'Savings', { number: '2/0800' }), t('a', '2027-01-10', 'Vzor Jan', 20, { note: 'úroky', partner: '2/0800' })); expect(c.txs[0].cat).toBe('Own transfer'); });
   it('the bank and the broker share one row of what changed, and it still adds up', () => {
@@ -165,5 +166,5 @@ describe('pages of single accounts', () => {
     for (const h of m.holds) expect(m.track(h.id)!.at(now)).toBeCloseTo(h.czk); expect(m.track('bank')!.at(now)).toBeCloseTo(m.bankNow); const p = m.portfolio('t212')!; expect(m.track('pie:t212:1')!.at(now)).toBeCloseTo(p.pies[0].czk); expect(m.track('nothing')).toBe(null);
   });
   it('money moved between own accounts changes their graphs, not the total', () => { const t = m.txs.find(t => t.own && t.acc === 'main')!, before = addDays(t.date, -1); expect(m.track('sav')!.at(t.date) - m.track('sav')!.at(before)).toBeCloseTo(-t.czk); });
-  it('rows of what changed lead to a page that exists', () => { for (const r of m.changes('2025-12-31', now).rows) if (r.go) expect(['spending', 'income', 'rates', 'paid', ...m.sources.map(s => s.id)]).toContain(r.go); });
+  it('rows of what changed lead to a page that exists', () => { for (const r of m.changes('2025-12-31', now).rows) if (r.go) expect(['spending', 'income', 'rates', 'paid', 'refunds', ...m.sources.map(s => s.id)]).toContain(r.go); });
 });
