@@ -11,7 +11,7 @@ export function demo(now: Day): Rec[] {
     for (const x of [3, 9, 16, 22, 28]) tx('main', d(x), ['Albert', 'Lidl', 'Billa'][between(0, 2)], -between(180, 620));
     tx('main', d(4), 'Kantýna', -between(600, 1100)); tx('main', d(5), 'Lítačka jízdenka', -655); tx('main', d(24), 'Vodafone', -300); tx('main', d(26), 'Spotify', -170); tx('main', d(27), 'Netflix', -239);
     tx('main', d(3), 'Dropbox', -98, { orig: { amt: -4, cur: 'EUR' } });
-    tx('main', d(13), 'České dráhy', -between(180, 420)); if (mo % 2) tx('main', d(18), 'Cinema City', -between(220, 480)); if (mo % 3 === 0) tx('main', d(12), 'Zalando', -between(700, 1900));
+    tx('main', d(13), 'České dráhy', -between(180, 420)); if (mo % 2) tx('main', d(18), 'Cinema City', -between(220, 480)); if (mo % 3 === 0) { tx('main', d(12), 'Zalando', -between(700, 1900)); tx('main', d(17), 'Zalando', 450, { hint: 'Nezatříděné příjmy|Vrácení platby kartou' }); }
     if (mo >= 7 && mo <= 9) tx('main', d(10), 'Výplata brigáda', mo === 9 ? 9000 : 26500);
     if (mo === 12) { tx('main', d(15), 'Alza dárky', -3900); tx('main', d(20), 'Dárek od babičky', 3000); }
     const move = mo === 8 ? -18000 : mo === 7 ? -12000 : 3500; tx('main', d(11), move > 0 ? 'Ze spoření' : 'Na spoření', move, { partner: '222222/0800' }); tx('sav', d(11), move > 0 ? 'Na běžný účet' : 'Z běžného účtu', -move, { partner: '111111/0800' });

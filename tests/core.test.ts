@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { fmt, hideWhen, parseAmount } from '../src/core/money.ts';
 import { accountName, compareTxs, groupRows, joinTxs, matchAccount, readFile, readNumber, sameAccount, stem, toTxs } from '../src/core/george.ts';
 import { ago, readDate, shiftMonth, weekday } from '../src/core/dates.ts';
-import { compute, ruleKey } from '../src/core/compute.ts';
+import { compute, inKey, ruleKey } from '../src/core/compute.ts';
 import { demo } from '../src/core/demo.ts';
 import { merge, type Kinds, type Rec, type Recs } from '../src/core/model.ts';
 import { fromBank, merchantKey, OWN, PENSION } from '../src/core/categories.ts';
@@ -137,6 +137,27 @@ describe('wishes from 30 December', () => {
     const p = readTable(bytes('date,amount\n2026-11-01,1000\n2026-12-01,1000\n')); if (typeof p === 'string') throw p; expect(valuesOf(p, 1, true).map(x => x.amt)).toEqual([1000, 2000]); expect(readTable(bytes('a,b\n1,2'))).toMatch(/dates/); expect(readTable(new Uint8Array([0x50, 0x4b, 3, 4]))).toMatch(/Excel/);
   });
 });
+describe('dividends and interest', () => {
+  const PAID = 'Dividends and interest', t = (id: string, date: string, name: string, amt: number, more: Partial<Kinds['tx']> = {}, acc = 'main'): Rec => ({ id, t: 'tx', u: 1, by: 'a', v: { acc, date, amt, cur: 'CZK', name, src: 'george', ...more } }), acc = (id: string, name: string, more: Partial<Kinds['account']> = {}): Rec => ({ id, t: 'account', u: 1, by: 'a', v: { name, kind: 'bank', cur: 'CZK', ...more } });
+  const of = (...l: Rec[]) => { const m: Recs = new Map(); merge(m, l); return compute(m, '2027-01-15'); }, cat = (r: Rec, ...more: Rec[]) => of(acc('main', 'Main'), r, ...more).txs[0].cat;
+  it('are recognised by the name, the note or what the bank calls them, only when money comes in', () => {
+    expect([cat(t('a', '2027-01-10', 'Připsané úroky', 20)), cat(t('a', '2027-01-10', 'Úroky z vkladu', 20)), cat(t('a', '2027-01-10', 'Dividenda ČEZ', 20)), cat(t('a', '2027-01-10', 'Vzor Jan', 20, { hint: '|Připsání úroku' })), cat(t('a', '2027-01-10', 'Vzor Jan', 20, { hint: 'Převod mezi vlastními účty|Úrok' })), cat(t('a', '2027-01-10', 'Vzor Jan', 20, { note: 'kapitalizace, úrok 12/26' }))]).toEqual(Array(6).fill(PAID));
+    expect([cat(t('a', '2027-01-10', 'Daň z úroků', -3)), cat(t('a', '2027-01-10', 'Úroky z úvěru', -30)), cat(t('a', '2027-01-10', 'Pinterest', 20)), cat(t('a', '2027-01-10', 'Výplata', 20))]).toEqual(['Fees', 'Fees', 'Income', 'Income']);
+  });
+  it('what came from a name is remembered apart from what was paid to it', () => { const rule = (key: string, cat: string): Rec => ({ id: 'rule:' + key, t: 'rule', u: 1, by: 'a', v: { key, cat } }), k = merchantKey('Vzor Shop'), two = [rule(k, 'Clothes'), rule(inKey(k), PAID)]; expect(cat(t('a', '2027-01-10', 'Vzor Shop', 20), ...two)).toBe(PAID); expect(cat(t('a', '2027-01-10', 'Vzor Shop', -20), ...two)).toBe('Clothes'); });
+  it('refunds are recognised and lower the spending', () => {
+    const card = { hint: 'Nezatříděné příjmy|Platba kartou' };
+    expect([cat(t('a', '2027-01-10', 'Zalando', 20)), cat(t('a', '2027-01-10', 'Neznámý obchod', 20, card)), cat(t('a', '2027-01-10', 'Obchod', 20, { note: 'vrácení zboží' })), cat(t('a', '2027-01-10', 'Obchod', 20, { hint: '|Refundace' }))]).toEqual(Array(4).fill('Refunds'));
+    expect([cat(t('a', '2027-01-10', 'Finanční úřad', 20, { note: 'vratka přeplatku na dani' })), cat(t('a', '2027-01-10', 'Petr Vzor', 20, { note: 'vrácení půjčky', partner: '9/0800', hint: '|Příchozí úhrada' })), cat(t('a', '2027-01-10', 'Zalando', -20, card)), cat(t('a', '2027-01-10', 'Firma', 20))]).toEqual(['Income', 'Friends and family', 'Clothes', 'Income']);
+    const q = of(acc('main', 'Main'), t('a', '2027-01-09', 'Zalando', -900), t('b', '2027-01-10', 'Zalando', 300, card)).month('2027-01'); expect([q.spent, q.income, q.refunds, q.cats]).toEqual([600, 0, 300, [{ name: 'Clothes', amt: 900 }]]);
+  });
+  it('a transfer between own accounts stays a transfer, whatever its note says', () => { const c = of(acc('main', 'Main', { number: '1/0800' }), acc('sav', 'Savings', { number: '2/0800' }), t('a', '2027-01-10', 'Vzor Jan', 20, { note: 'úroky', partner: '2/0800' })); expect(c.txs[0].cat).toBe('Own transfer'); });
+  it('the bank and the broker share one row of what changed, and it still adds up', () => {
+    const c = of(acc('main', 'Main'), acc('b', 'Broker', { kind: 'broker' }), t('a', '2027-01-10', 'Připsané úroky', 200), t('p', '2027-01-09', 'Výplata', 1000), { id: 'act:1', t: 'act', u: 1, by: 'a', v: { acc: 'b', date: '2027-01-08', kind: 'dividend', amt: 50, cur: 'CZK', sym: 'X', name: 'Fund' } } as Rec, ...([['2026-12-31', 500], ['2027-01-15', 560]] as const).map(([date, total]) => ({ id: 'snap:b:' + date, t: 'snap', u: 1, by: 'a', v: { acc: 'b', date, cur: 'CZK', total, items: [] } }) as Rec)), ch = c.changes('2026-12-31', '2027-01-15');
+    expect(ch.rows.filter(r => r.name === PAID)).toEqual([{ name: PAID, amt: 250, go: 'paid' }]); expect(ch.rows.find(r => r.name === 'Money in')!.amt).toBe(1000); expect(ch.rows.find(r => r.name === 'Broker prices')!.amt).toBeCloseTo(10); expect(ch.rows.reduce((s, r) => s + r.amt, 0)).toBeCloseTo(ch.total);
+    expect(c.month('2027-01').income).toBe(1200); expect(c.month('2027-01').spent).toBe(0); expect(c.paidList.map(x => [x.czk, x.go])).toEqual([[200, 'who:pripsane uroky'], [50, 'hold:X']]);
+  });
+});
 describe('pages of single accounts', () => {
   const now = '2026-12-29', m = compute(new Map(demo(now).map(r => [r.id, r])), now);
   it('every account, pie and holding has a graph that ends at its value today', () => {
@@ -144,5 +165,5 @@ describe('pages of single accounts', () => {
     for (const h of m.holds) expect(m.track(h.id)!.at(now)).toBeCloseTo(h.czk); expect(m.track('bank')!.at(now)).toBeCloseTo(m.bankNow); const p = m.portfolio('t212')!; expect(m.track('pie:t212:1')!.at(now)).toBeCloseTo(p.pies[0].czk); expect(m.track('nothing')).toBe(null);
   });
   it('money moved between own accounts changes their graphs, not the total', () => { const t = m.txs.find(t => t.own && t.acc === 'main')!, before = addDays(t.date, -1); expect(m.track('sav')!.at(t.date) - m.track('sav')!.at(before)).toBeCloseTo(-t.czk); });
-  it('rows of what changed lead to a page that exists', () => { for (const r of m.changes('2025-12-31', now).rows) if (r.go) expect(['spending', 'income', 'rates', ...m.sources.map(s => s.id)]).toContain(r.go); });
+  it('rows of what changed lead to a page that exists', () => { for (const r of m.changes('2025-12-31', now).rows) if (r.go) expect(['spending', 'income', 'rates', 'paid', ...m.sources.map(s => s.id)]).toContain(r.go); });
 });

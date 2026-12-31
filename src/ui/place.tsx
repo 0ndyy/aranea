@@ -6,28 +6,28 @@ import { fmt } from '../core/money.ts';
 import { ago, dayOf, monthEnd, monthOf, monthTitle, shortDay, shortMonth } from '../core/dates.ts';
 import type { HoldRow, Portfolio, T } from '../core/compute.ts';
 import type { Risk } from '../core/model.ts';
-import { INVEST, OWN, PENSION } from '../core/categories.ts';
+import { INTEREST, INVEST, OWN, PENSION } from '../core/categories.ts';
 import { money, patch, save } from '../store/app.ts';
 import { amounts, Btn, Card, CatIcon, Head, Icon, IconBtn, Line, More, Roll, Seg, Signed } from './bits.tsx';
 import { Tile, YearBars } from './charts.tsx';
 import { Graph } from './graph.tsx';
 import { back, go, open, wide, type Screen } from './nav.ts';
 import { ActLine, Gain, Part, pieces, Since, WaitingOrders } from './portfolio.tsx';
-import { add, PensionInfo, RISK, showAccount, showChange, showThing } from './forms.tsx';
+import { add, PensionInfo, RISK, showAccount, showChange, showThing, showTx } from './forms.tsx';
 import { Cols, TxRows } from './screens.tsx';
 
 const box = () => wide.value ? 'pad16' : '', sumOf = <A,>(l: A[], f: (x: A) => number) => l.reduce((s, x) => s + f(x), 0);
 const account = (id: string) => money.value.accounts.find(a => a.id === id), holdOf = (id: string) => money.value.holds.find(h => h.id === id);
-/** "hold:X" is one holding, "pie:account:X" one pie, "who:X" one shop or person, "where:X" a place outside the broker. The rest are account ids, 'bank', 'things' and 'pension'. */
-const kindOf = (id: string) => { const k = id.split(':')[0]; return ['hold', 'pie', 'who', 'where'].includes(k) && id.includes(':') ? k as 'hold' | 'pie' | 'who' | 'where' : id === 'bank' || id === 'things' || id === 'pension' ? id : 'acc' as const; };
+/** "hold:X" is one holding, "pie:account:X" one pie, "who:X" one shop or person, "where:X" a place outside the broker. The rest are account ids, 'bank', 'things', 'pension' and 'paid' (dividends and interest). */
+const kindOf = (id: string) => { const k = id.split(':')[0]; return ['hold', 'pie', 'who', 'where'].includes(k) && id.includes(':') ? k as 'hold' | 'pie' | 'who' | 'where' : id === 'bank' || id === 'things' || id === 'pension' || id === 'paid' ? id : 'acc' as const; };
 const rest = (id: string) => id.slice(id.indexOf(':') + 1), pieIds = (id: string) => { const [, acc, pie] = id.split(':'); return { acc, pie }; };
 const pieOf = (id: string) => { const { acc, pie } = pieIds(id), pf = money.value.portfolio(acc), p = pf?.pies.find(x => x.id === pie); return pf && p ? { pf, p } : null; };
 const inPlace = (id: string) => money.value.holds.filter(h => h.whereId === id);
 /** The part of the app a page belongs to, lit up in the navigation. */
-export const rootOf = (id: string): Screen => { const k = kindOf(id); return k === 'who' ? 'spending' : k === 'bank' || k === 'pension' || (k === 'acc' && account(id)?.v.kind !== 'broker') ? 'home' : 'invest'; };
+export const rootOf = (id: string): Screen => { const k = kindOf(id); return k === 'who' ? 'spending' : k === 'bank' || k === 'pension' || k === 'paid' || (k === 'acc' && account(id)?.v.kind !== 'broker') ? 'home' : 'invest'; };
 export function placeName(id: string): string {
   const k = kindOf(id), m = money.value;
-  return (k === 'bank' ? 'In the bank' : k === 'things' ? 'Things I own' : k === 'pension' ? PENSION : k === 'hold' ? holdOf(rest(id))?.name ?? m.acts.find(a => a.sym === rest(id))?.name : k === 'pie' ? pieOf(id)?.p.name : k === 'who' ? m.txs.find(t => t.key === rest(id))?.name : k === 'where' ? rest(id) : account(id)?.v.name) ?? 'Not here any more';
+  return (k === 'bank' ? 'In the bank' : k === 'things' ? 'Things I own' : k === 'pension' ? PENSION : k === 'paid' ? INTEREST : k === 'hold' ? holdOf(rest(id))?.name ?? m.acts.find(a => a.sym === rest(id))?.name : k === 'pie' ? pieOf(id)?.p.name : k === 'who' ? m.txs.find(t => t.key === rest(id))?.name : k === 'where' ? rest(id) : account(id)?.v.name) ?? 'Not here any more';
 }
 /** The way up from a page. */
 function above(id: string): [string, () => void][] {
@@ -80,7 +80,7 @@ export const riskNodes = (): Node[] => (['high', 'medium', 'low', undefined] as 
 
 // ---- money in the bank
 /** What came in and went out, month by month. Tapping a month shows only its payments. */
-function InOut({ list, words, month, set, extra }: { list: T[]; words: [string, string]; month: string; set: (ym: string) => void; extra?: (l: T[]) => ComponentChildren }) {
+function InOut<A extends { date: string; czk: number }>({ list, words, month, set, extra }: { list: A[]; words: [string, string]; month: string; set: (ym: string) => void; extra?: (l: A[]) => ComponentChildren }) {
   const m = money.value, first = list.length ? monthOf(list.at(-1)!.date) : monthOf(m.now), last = list.length ? list[0].date.slice(0, 4) : m.now.slice(0, 4), [y, setY] = useState(last), sums = new Map<string, { spent: number; income: number }>();
   for (const t of list) { const k = monthOf(t.date), s = sums.get(k) ?? { spent: 0, income: 0 }; if (t.czk < 0) s.spent -= t.czk; else s.income += t.czk; sums.set(k, s); }
   const mine = list.filter(t => t.date.startsWith(y)), inn = sumOf(mine, t => Math.max(0, t.czk)), out = sumOf(mine, t => Math.max(0, -t.czk)), both = list.some(t => t.czk > 0) && list.some(t => t.czk < 0), turn = (n: number) => { setY(String(+y + n)); set(''); };
@@ -149,8 +149,18 @@ function Who({ id }: { id: string }) {
   return <Frame id={id}><Sides a={<>{head}<InOut list={list} words={['paid', 'got']} month={month} set={set} /></>} b={<PayList list={list} month={month} set={set} signed />} /></Frame>;
 }
 function Pension() { const p = money.value.pension; return p ? <Frame id="pension" plus={['Import', add.bank]}><Sides a={<Worth id="pension" name={PENSION} now={p.now} />} b={<Card cls="pad16"><h2>About it</h2><PensionInfo /></Card>} /></Frame> : <Gone id="pension" />; }
+/** Dividends and interest from every place together: the broker's and the bank's. */
+function PaidPage() {
+  const m = money.value, all = m.paidList, [month, set] = useState(''), [n, setN] = useState(20); if (!all.length) return <Gone id="paid" />;
+  const l = month ? all.filter(x => monthOf(x.date) === month) : all, total = sumOf(l, x => x.czk), from = new Map<string, { name: string; where: string; go: string; czk: number; n: number }>(), year = all.filter(x => x.date.startsWith(m.now.slice(0, 4)));
+  for (const x of l) { const f = from.get(x.go) ?? { name: x.name, where: x.where, go: x.go, czk: 0, n: 0 }; f.czk += x.czk; f.n++; from.set(x.go, f); }
+  const only = month ? <div class="row"><button type="button" class="chip row g8" onClick={() => set('')}>{monthTitle(month)} only<Icon n="x" z={14} /></button></div> : null;
+  const who = <Card cls={box()}><h2>Who paid it</h2>{only}<div class="col">{[...from.values()].sort((a, b) => b.czk - a.czk).map(f => <Part key={f.go} name={f.name} czk={f.czk} share={f.czk / (total || 1)} sub={`${f.where && !f.name.startsWith(f.where) ? f.where + ', ' : ''}${f.n === 1 ? 'once' : f.n + ' times'}`} on={() => open(f.go)} />)}</div>{l.length ? null : <div class="line mut">Nothing in this month</div>}<p class="t12 mut">Interest from the bank also counts as money in. What your investments paid stays there.</p></Card>;
+  const each = <Card cls={box()}><Head t="One by one"><span class="t13 mut num">{l.length}</span></Head><div class="lines">{l.slice(0, n).map(x => <Line key={x.id} plain a={x.name} sub={`${shortDay(x.date)}${x.where && !x.name.startsWith(x.where) ? ', ' + x.where : ''}`} b={<span class="up">{fmt(x.czk, 'CZK', { sign: true })}</span>} on={() => x.tx ? showTx(x.id) : open(x.go)} />)}</div>{l.length > n ? <Btn on={() => setN(n + 200)}>Show more</Btn> : null}</Card>;
+  return <Frame id="paid"><Sides a={<><Card cls="pad16"><div class="col g2"><span class="t13 mut">Paid to you in {m.now.slice(0, 4)}</span><span class="big"><Roll v={sumOf(year, x => x.czk)} /></span><span class="t13 mut">{fmt(sumOf(all, x => x.czk))} since {shortDay(all.at(-1)!.date)}</span></div></Card><InOut list={all} words={['went out', 'came in']} month={month} set={ym => { set(ym); setN(20); }} />{wide.value ? each : null}</>} b={<>{who}{wide.value ? null : each}</>} /></Frame>;
+}
 export function Place({ id }: { id: string }) {
-  const k = kindOf(id); if (k === 'bank') return <Bank />; if (k === 'things') return <Things />; if (k === 'pension') return <Pension />; if (k === 'pie') return <Pie id={id} />; if (k === 'hold') return <Holding id={id} />; if (k === 'who') return <Who id={id} />;
+  const k = kindOf(id); if (k === 'bank') return <Bank />; if (k === 'things') return <Things />; if (k === 'pension') return <Pension />; if (k === 'paid') return <PaidPage />; if (k === 'pie') return <Pie id={id} />; if (k === 'hold') return <Holding id={id} />; if (k === 'who') return <Who id={id} />;
   if (k === 'where') { const l = inPlace(id); return !l.length ? <Gone id={id} /> : l.length === 1 ? <Holding id={'hold:' + l[0].id} /> : <Where id={id} />; }
   const a = account(id); return !a ? <Gone id={id} /> : a.v.kind === 'broker' ? <Broker id={id} /> : <BankAccount id={id} />;
 }
