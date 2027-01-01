@@ -35,8 +35,8 @@ export async function unpack(path: string, raw: Uint8Array, s: Secrets, jobVerif
 }
 export const opName = (dev: string, now = Date.now()) => `ops/${now}-${dev}-${b64(crypto.getRandomValues(new Uint8Array(6))).replace(/[+/]/g, '0')}.json`;
 
-/** The branch the reports are on. Empty means the main one, where everything else is. */
-export const REPORTS_ON = '';
+/** The branch the reports are on. It started as a copy of main, so its other files are old: nothing but reports/ may ever be read from it. */
+export const REPORTS_ON = 'claude/project-thread-3x0ea5';
 const MOST_REPORTS = 1500;
 /** Reads the reports this device doesn't have yet, newest first, and forgets those that are gone. What it already got is kept when the connection drops halfway. */
 export async function readReports(gh: GitHub, list: Map<string, string>, have: SavedReport[], save: (l: SavedReport[]) => Promise<void>) {
@@ -66,7 +66,8 @@ export async function sync(gh: GitHub, p: Port): Promise<Result> {
   const show = async (path: string, text: string | null) => { const old = list.get(path), want = text ?? '{"off":true}'; if ((text || old) && !(old && toText(await gh.read(old)) === want)) await gh.write(path, utf8(want), old); };
   if (p.summary !== undefined) await show('summary.json', p.summary);
   if (p.summary === null) await show('trading212.json', null);
-  if (p.reports) await readReports(gh, REPORTS_ON ? await gh.list(REPORTS_ON) : list, p.reports.have, p.reports.save);
+  // an empty list means the branch is gone, and then the copies here stay
+  if (p.reports) { const there = await gh.list(REPORTS_ON); if (there.size) await readReports(gh, there, p.reports.have, p.reports.save); }
   // many small files become one now and then
   const small = fresh.length ? [] : [...list.keys()].filter(x => /^(ops|base|daily)\//.test(x) && st.seen[x]);
   if (small.length > SQUASH_AT && !bad.length && !st.pending.length) { const path = `base/${Date.now()}-${p.dev}.json`; try { const data = await pack(path, [...p.recs.values()], p.secrets); await gh.swap(async () => ({ add: [{ path, data }], remove: small })); } catch { /* another device was writing; next time */ } }

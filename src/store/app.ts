@@ -167,7 +167,7 @@ export async function takeKeys(text: string) {
 /** Deletes every saved report, on GitHub and here. Other devices drop theirs at the next sync. */
 export async function dropReports() {
   if (isDemo.value) { reports.value = []; return; }
-  await alone(async () => { if (priv.remote) { const gh = github(priv.remote), gone = (l: Map<string, string>) => [...l.keys()].filter(isReport); if (gone(await gh.list(REPORTS_ON || undefined)).length) await gh.swap(async l => ({ add: [], remove: gone(l) }), REPORTS_ON); } await keepReports([]); });
+  await alone(async () => { if (priv.remote) { const gh = github(priv.remote), gone = (l: Map<string, string>) => [...l.keys()].filter(isReport); if (gone(await gh.list(REPORTS_ON)).length) await gh.swap(async l => ({ add: [], remove: gone(l) }), REPORTS_ON); } await keepReports([]); });
 }
 export async function disconnect() { clearTimeout(timer); await running?.catch(() => {}); priv.remote = undefined; await persist(); syncing.value = { ...syncing.value, on: false, repo: '', error: '' }; }
 let running: Promise<void> | null = null, next: Promise<void> | null = null, timer: ReturnType<typeof setTimeout> | undefined;
