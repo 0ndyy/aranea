@@ -34,6 +34,8 @@ Preact 11, TypeScript, Vite. No server. English text, Czech crowns as the main c
 - Place pages have a second `nav` (the way back). In tests use `nav.tabs` for the bottom bar.
 - The page has a strict content policy in `index.html`. A new outside address has to be added there.
 - Every GitHub Pages site of one account shares the same browser storage, so don't publish other people's code from this account.
+- Motion sensors (`hide.ts`): a browser set to "ask" sends no events until `askMotion()` runs from a tap, and then only to a listener added afterwards (`listen`). Brave blocks them from the start. Never tell people to allow them for every site.
+- Browser tests run on 31 December 2026 (`lib.mjs`), because the made-up numbers depend on the day.
 - Vibration (`buzz` in `hide.ts`): pulses under a tenth of a second can't be felt during a shake. Chrome reports success even when the phone swallows them: always in silent mode, and in some versions when touch feedback is off.
 - A passkey must be made with `residentKey: 'required'`, and its key asked for even when the phone says nothing about it at creation. Otherwise fingerprint unlock fails on Android.
 - After UI changes run `npm run build`, `flow.mjs`, `pages.mjs`, `layout.mjs` and look at the pictures from `shots.mjs`.

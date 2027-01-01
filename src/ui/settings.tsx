@@ -4,7 +4,7 @@ import { addPasskey, changePass, changeRecovery, connect, disconnect, eraseDevic
 import { canPasskey, newPassphrase, newRecovery, tidyCode, tidyPass, weakPass } from '../store/crypto.ts';
 import { Btn, Card, Danger, Go, Head, Line, Seg, Text } from './bits.tsx';
 import { closeSheet, openSheet, say } from './nav.ts';
-import { buzz, HARD, motion } from './hide.ts';
+import { askMotion, buzz, HARD, motion, motionAllowed } from './hide.ts';
 
 const passkeyOk = signal(false); void canPasskey().then(x => { passkeyOk.value = x; }).catch(() => {});
 /** Set when the browser offers to install the app. */
@@ -43,11 +43,24 @@ function NewKeys() {
 function TakeKeys() { const [t, setT] = useState(''); return <><p>Type the passphrase or recovery code you wrote down when you made the new keys. After that it also unlocks this device.</p><Text l="New passphrase" v={t} on={setT} type="password" /><Go t="Use the new keys" busy="Unlocking" disabled={!t.trim()} on={async () => { await takeKeys(t); closeSheet(); say('This device uses the new keys'); }} /></>; }
 function NewCode() { const [c] = useState(newRecovery()); return <><p>Write this on paper. It replaces the old code.</p><div class="code mono">{c}</div><Go t="I wrote it down, use it" busy="Locking" on={async () => { await changeRecovery(c); closeSheet(); say('Recovery code changed'); }} /></>; }
 /** Shows live what the motion sensor feels, so it's clear why a shake does nothing. */
+/** The browser this runs in, as far as it says. Each one hides the switch in its own place. */
+const browser = () => { const u = navigator.userAgent; return 'brave' in navigator ? 'Brave' : /SamsungBrowser/.test(u) ? 'Samsung Internet' : /Firefox/.test(u) ? 'Firefox' : /EdgA?\//.test(u) ? 'Edge' : /OPR\//.test(u) ? 'Opera' : /Chrome\//.test(u) ? 'Chrome' : ''; };
+/** How to let the browser ask. Nobody has to allow motion sensors for every site, so the steps never say so. */
+function MotionSteps() {
+  const b = browser(), app = matchMedia('(display-mode: standalone)').matches, chrome = b === 'Chrome' || b === 'Brave';
+  return <><ol style="margin:0;padding-left:20px;line-height:1.6" class="t13">{app ? <li>Open {b ? <strong>{b}</strong> : 'the browser you installed Aranea from'} itself. The setting isn't in Aranea or in the phone's settings.</li> : null}
+    {chrome ? <><li>Tap the three dots, <strong>Settings</strong>, <strong>Site settings</strong>, then <strong>Motion sensors</strong>.</li><li>Choose <strong>Sites can ask</strong>. No site gets them without your yes. If 0ndyy.github.io is listed there as blocked, tap it and remove the block.</li></> : <li>In its settings, look for site permissions, then motion sensors, and choose that sites can ask.</li>}
+    <li>Come back here and tap <strong>Allow shaking</strong>. That covers only Aranea.</li></ol>
+    <p class="t13 mut">Only on and off, without "ask"? Leave it off. Open 0ndyy.github.io/aranea in {b || 'the browser'}, tap the icon left of the address and look for motion sensors under Permissions, which is for this one site. If it isn't there, the eye icon hides amounts just the same.</p></>;
+}
 function ShakeTest() {
-  const [, tick] = useState(0), start = useState(() => ({ n: motion.n, at: Date.now(), top: 0, shakes: motion.shakes }))[0]; useEffect(() => { const t = setInterval(() => tick(x => x + 1), 80); return () => clearInterval(t); }, []);
-  const got = motion.n > start.n, late = !got && Date.now() - start.at > 1500; start.top = Math.max(start.top * 0.97, got ? motion.force : 0); const ok = motion.shakes > start.shakes;
-  return <><p>{ok ? 'It works. Amounts hide and show with each shake.' : late ? 'The browser gives Aranea no motion data.' : got ? 'Shake the phone back and forth a few times. The bar has to reach the end.' : 'Listening'}</p>{late ? null : <span class="shake" aria-hidden="true"><i style={{ transform: `scaleX(${Math.min(1, start.top / HARD)})` }} /></span>}
-    {late ? <ol style="margin:0;padding-left:20px;line-height:1.6" class="t13"><li>Open Chrome, tap the three dots, then Settings.</li><li>Open Site settings, then Motion sensors, and turn them on.</li><li>Close Aranea completely and open it again.</li></ol> : <p class="t13 mut">Nothing moves in the bar? Then the sensor is off for this site: Chrome, Settings, Site settings, Motion sensors.</p>}<BuzzTest /></>;
+  const [, tick] = useState(0), [may, setMay] = useState<PermissionState | ''>(''), start = useState(() => ({ n: motion.n, at: Date.now(), now: 0, top: 0, shakes: motion.shakes }))[0]; useEffect(() => { const look = () => void motionAllowed().then(setMay), t = setInterval(() => tick(x => x + 1), 80), u = setInterval(look, 1000); look(); return () => { clearInterval(t); clearInterval(u); }; }, []);
+  const got = motion.n > start.n, late = !got && Date.now() - start.at > 1500, why = got ? '' : may === 'prompt' ? 'ask' : may === 'denied' || (late && motion.error === 'NotAllowedError') ? 'blocked' : !late ? '' : may === 'granted' ? 'phone' : 'silent', force = got ? motion.force : 0, ok = motion.shakes > start.shakes; start.now = Math.max(start.now * 0.97, force); start.top = Math.max(start.top, force);
+  const ask = async () => { const r = await askMotion(); setMay(r); start.at = Date.now(); start.n = motion.n; if (r === 'denied') say('The browser said no'); };
+  const text = ok ? 'It works. Amounts hide and show with each shake.' : why === 'ask' ? 'Your browser asks before Aranea can feel a shake. Your yes covers only Aranea.' : why === 'blocked' ? `${browser() || 'The browser'} blocks the motion sensors for Aranea.` : why === 'phone' ? 'The browser allows it, but the phone gives no motion data.' : why ? 'The browser gives Aranea no motion data.' : got ? 'Shake the phone there and back, twice. The bar has to reach the end each time.' : 'Listening';
+  return <><p role="status">{text}</p>{why ? null : <span class="shake" aria-hidden="true"><i style={{ transform: `scaleX(${Math.min(1, start.now / HARD)})` }} /></span>}{got ? <p class="t13 mut num">Hardest so far {start.top.toFixed(1)}, a shake needs {HARD}</p> : null}
+    {why === 'ask' ? <div class="row"><Btn solid on={() => void ask()}>Allow shaking</Btn></div> : why === 'phone' ? <p class="t13">Pull down the quick settings at the top of the phone. If there is a tile called Sensors off, turn it off. Then restart the phone.</p> : why ? <MotionSteps /> : null}
+    {why && why !== 'ask' ? <div class="row"><Btn on={() => void ask()}>{why === 'phone' ? 'Try again' : 'Allow shaking'}</Btn></div> : null}{why && why !== 'ask' ? <p class="t12 mut">If it stays like this, tell Claude: {browser() || 'unknown browser'}, {may || 'no answer'}, {motion.error || 'no error'}.</p> : null}<BuzzTest /></>;
 }
 function BuzzTest() {
   const [r, set] = useState<ReturnType<typeof buzz>>();
