@@ -4,10 +4,12 @@
 //   daily/<date>.json                                    written by the daily job; may only hold investments, their past and rates
 //   files/<id>                                           documents
 //   summary.json                                         only if Claude's access is switched on
+//   reports/<date>.json                                checkups from the person's Claude advisor: readable, unsigned, only ever read here
 //   trading212.json                                      today's holdings for Claude, written by the daily job; emptied here when access is off
 import type { Rec, Recs } from '../core/model.ts';
 import { b64, open, seal, signature, unb64, utf8, toText, verified, type Secrets } from './crypto.ts';
 import type { GitHub } from './github.ts';
+import { isReport, readReport, type SavedReport } from '../core/reports.ts';
 
 export interface Pack { by: 'app' | 'job'; sig: string; data: string }
 export interface PublicKeys { v: 1; recipient: string; job?: string; sig: string }
@@ -33,8 +35,19 @@ export async function unpack(path: string, raw: Uint8Array, s: Secrets, jobVerif
 }
 export const opName = (dev: string, now = Date.now()) => `ops/${now}-${dev}-${b64(crypto.getRandomValues(new Uint8Array(6))).replace(/[+/]/g, '0')}.json`;
 
+/** The branch the reports are on. Empty means the main one, where everything else is. */
+export const REPORTS_ON = '';
+const MOST_REPORTS = 1500;
+/** Reads the reports this device doesn't have yet, newest first, and forgets those that are gone. What it already got is kept when the connection drops halfway. */
+export async function readReports(gh: GitHub, list: Map<string, string>, have: SavedReport[], save: (l: SavedReport[]) => Promise<void>) {
+  const want = [...list].filter(([path]) => isReport(path)).sort((a, b) => a[0] < b[0] ? 1 : -1).slice(0, MOST_REPORTS), old = new Map(have.map(r => [r.path, r])), got = new Map<string, SavedReport>();
+  const fresh = want.filter(([path, sha]) => { const o = old.get(path); if (o?.sha === sha) got.set(path, o); return o?.sha !== sha; }); if (!fresh.length && got.size === have.length) return;
+  try { for (let i = 0; i < fresh.length; i += 6) await Promise.all(fresh.slice(i, i + 6).map(async ([path, sha]) => { const raw = await gh.read(sha); got.set(path, { path, sha, r: raw.length > 1e6 ? null : readReport(path, toText(raw)) }); })); }
+  finally { await save(want.flatMap(([path]) => got.get(path) ?? old.get(path) ?? [])); }
+}
+
 export interface SyncState { seen: Record<string, string>; pending: string[]; files: string[] }
-export interface Port { recs: Recs; secrets: Secrets; dev: string; job?: string; state: SyncState; apply: (r: Rec[]) => Promise<void>; save: (s: SyncState) => Promise<void>; readFile: (id: string) => Promise<Uint8Array | undefined>; summary?: string | null }
+export interface Port { recs: Recs; secrets: Secrets; dev: string; job?: string; state: SyncState; apply: (r: Rec[]) => Promise<void>; save: (s: SyncState) => Promise<void>; readFile: (id: string) => Promise<Uint8Array | undefined>; summary?: string | null; reports?: { have: SavedReport[]; save: (l: SavedReport[]) => Promise<void> } }
 export interface Result { got: number; sent: number; bad: string[] }
 
 export async function sync(gh: GitHub, p: Port): Promise<Result> {
@@ -53,6 +66,7 @@ export async function sync(gh: GitHub, p: Port): Promise<Result> {
   const show = async (path: string, text: string | null) => { const old = list.get(path), want = text ?? '{"off":true}'; if ((text || old) && !(old && toText(await gh.read(old)) === want)) await gh.write(path, utf8(want), old); };
   if (p.summary !== undefined) await show('summary.json', p.summary);
   if (p.summary === null) await show('trading212.json', null);
+  if (p.reports) await readReports(gh, REPORTS_ON ? await gh.list(REPORTS_ON) : list, p.reports.have, p.reports.save);
   // many small files become one now and then
   const small = fresh.length ? [] : [...list.keys()].filter(x => /^(ops|base|daily)\//.test(x) && st.seen[x]);
   if (small.length > SQUASH_AT && !bad.length && !st.pending.length) { const path = `base/${Date.now()}-${p.dev}.json`; try { const data = await pack(path, [...p.recs.values()], p.secrets); await gh.swap(async () => ({ add: [{ path, data }], remove: small })); } catch { /* another device was writing; next time */ } }

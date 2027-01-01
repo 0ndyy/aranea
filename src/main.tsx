@@ -10,7 +10,7 @@ import { Locked, Welcome } from './ui/start.tsx';
 import { hidden, toggleHidden, watchFlip } from './ui/hide.ts';
 import { resetGraph } from './ui/graph.tsx';
 
-const SIDE: [Screen, string][] = [['home', 'Home'], ['spending', 'Spending'], ['invest', 'Investments'], ['plan', 'Plan'], ['recap', 'Recap'], ['docs', 'Documents'], ['accounts', 'Accounts'], ['claude', 'Claude']];
+const SIDE: [Screen, string][] = [['home', 'Home'], ['spending', 'Spending'], ['invest', 'Investments'], ['plan', 'Plan'], ['recap', 'Recap'], ['docs', 'Documents'], ['reports', 'Reports'], ['accounts', 'Accounts'], ['claude', 'Claude']];
 function Panel() {
   const s = sheet.value, ref = useRef<HTMLDivElement>(null), scrim = useRef<HTMLButtonElement>(null), drag = useRef<{ y0: number; y: number; t: number; v: number; at: number; h: number } | null>(null), from = useRef<Element | null>(null);
   useLayoutEffect(() => { if (!s) return; from.current ??= document.activeElement; ref.current?.focus({ preventScroll: true }); if (ref.current) ref.current.scrollTop = 0; }, [s?.key]);
@@ -31,8 +31,8 @@ function Side({ s: at, off }: { s: Screen; off: boolean }) {
   const nav = useRef<HTMLElement>(null), mark = useRef<HTMLSpanElement>(null), y = syncing.value, m = money.value;
   useLayoutEffect(() => { const at = nav.current?.querySelector<HTMLElement>('[aria-current]'), k = mark.current; if (!at || !k) return; const put = () => { k.style.transform = `translateY(${at.offsetTop}px)`; k.style.opacity = '1'; }; put(); addEventListener('resize', put); return () => removeEventListener('resize', put); });
   const item = ([k, l]: [Screen, string]) => <button type="button" key={k} class="side" aria-current={s === k ? 'page' : undefined} onClick={() => go(k)}><Icon n={k as IconName} z={19} />{l}</button>;
-  return <nav ref={nav} aria-label="Main" inert={off}><span ref={mark} class="mark" aria-hidden="true" /><span class="brand"><Logo /></span>{SIDE.slice(0, 6).map(item)}<span class="grow" />
-    {m.fresh.length || y.on ? <button type="button" class="status tap" aria-label="When everything was last updated" onClick={() => go('accounts')}><Freshness /></button> : null}{SIDE.slice(6).map(item)}<button type="button" class="side" aria-pressed={hidden.value} onClick={() => toggleHidden()}><Icon n={hidden.value ? 'eyeoff' : 'eye'} z={19} />{hidden.value ? 'Show amounts' : 'Hide amounts'}</button></nav>;
+  return <nav ref={nav} aria-label="Main" inert={off}><span ref={mark} class="mark" aria-hidden="true" /><span class="brand"><Logo /></span>{SIDE.slice(0, 7).map(item)}<span class="grow" />
+    {m.fresh.length || y.on ? <button type="button" class="status tap" aria-label="When everything was last updated" onClick={() => go('accounts')}><Freshness /></button> : null}{SIDE.slice(7).map(item)}<button type="button" class="side" aria-pressed={hidden.value} onClick={() => toggleHidden()}><Icon n={hidden.value ? 'eyeoff' : 'eye'} z={19} />{hidden.value ? 'Show amounts' : 'Hide amounts'}</button></nav>;
 }
 function Tabs({ s, off }: { s: Screen; off: boolean }) {
   const root = s === 'place' ? rootOf(placeId.value) : s, now = TABS.includes(root) ? root : 'more', late = !!syncing.value.error;

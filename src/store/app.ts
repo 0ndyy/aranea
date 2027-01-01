@@ -6,10 +6,11 @@ import { demo } from '../core/demo.ts';
 import { summary } from '../core/summary.ts';
 import { merge, type Kinds, type Rec, type Recs } from '../core/model.ts';
 import { CURRENCIES } from '../core/money.ts';
+import { demoReports, isReport, type SavedReport } from '../core/reports.ts';
 import * as db from './db.ts';
 import * as C from './crypto.ts';
 import { github, SyncError, type Remote } from './github.ts';
-import { keyFile, keyFileOk, pack, unpack, publicFile, publicOk, readKeyFile, sync, type PublicKeys, type SyncState } from './sync.ts';
+import { keyFile, keyFileOk, pack, unpack, publicFile, publicOk, readKeyFile, REPORTS_ON, sync, type PublicKeys, type SyncState } from './sync.ts';
 
 interface Meta { dev: string; pass: string; recovery: string; passkey?: { id: string; data: string } }
 interface Private { remote?: Remote; state: SyncState; keysChanged?: boolean; job?: { sign: string; verify: string }; /** Public keys this setup used before. They must never come back. */ retired?: string[] }
@@ -18,6 +19,8 @@ export const phase = signal<Phase>('loading'), isDemo = signal(false), hasPasske
 export const recs = signal<Recs>(new Map()), now = signal(today());
 export const money = computed(() => compute(recs.value, now.value));
 export const syncing = signal<{ on: boolean; busy: boolean; error: string; last: number; bad: number; repo: string; /** The keys were changed on another device, and this one needs the new passphrase. */ newKeys?: boolean }>({ on: false, busy: false, error: '', last: 0, bad: 0, repo: '' });
+/** Checkup reports from the advisor, newest first. */
+export const reports = signal<SavedReport[]>([]);
 export const jobKeys = signal<{ sign: string; verify: string } | null>(null);
 
 let meta: Meta | undefined, secrets: C.Secrets | undefined, priv: Private = { state: { seen: {}, pending: [], files: [] } }, clock = 0;
@@ -29,18 +32,19 @@ const openJson = async <T>(u: Uint8Array): Promise<T> => JSON.parse(C.toText(awa
 let queue: Promise<unknown> = Promise.resolve();
 const inOrder = <T>(f: () => Promise<T>): Promise<T> => { const r = queue.then(f, f); queue = r.catch(() => {}); return r; };
 const persist = () => inOrder(async () => { if (isDemo.value || !secrets) return; await db.put({ data: await lockJson([...recs.value.values()]), priv: await lockJson(priv) }); });
+const keepReports = (l: SavedReport[]) => inOrder(async () => { if (isDemo.value || !secrets) return; reports.value = l; await db.put({ reports: await lockJson(l) }); });
 
 export async function boot() {
   try { meta = await db.get<Meta>('meta'); } catch { meta = undefined; }
   hasPasskey.value = !!meta?.passkey; phase.value = meta ? 'locked' : 'welcome';
   if (new URLSearchParams(location.search).has('demo') && !meta) startDemo();
 }
-export function startDemo() { isDemo.value = true; const m: Recs = new Map(); merge(m, demo(now.value)); recs.value = m; phase.value = 'open'; }
-export function endDemo() { isDemo.value = false; recs.value = new Map(); phase.value = meta ? 'locked' : 'welcome'; }
+export function startDemo() { isDemo.value = true; const m: Recs = new Map(); merge(m, demo(now.value)); recs.value = m; reports.value = demoReports(now.value); phase.value = 'open'; }
+export function endDemo() { isDemo.value = false; recs.value = new Map(); reports.value = []; phase.value = meta ? 'locked' : 'welcome'; }
 
 async function enter(s: C.Secrets) {
-  secrets = s; const d = await db.get<Uint8Array>('data'), p = await db.get<Uint8Array>('priv'); const m: Recs = new Map();
-  if (d) merge(m, await openJson<Rec[]>(d)); if (p) priv = await openJson<Private>(p);
+  secrets = s; const d = await db.get<Uint8Array>('data'), p = await db.get<Uint8Array>('priv'), rep = await db.get<Uint8Array>('reports'); const m: Recs = new Map();
+  if (d) merge(m, await openJson<Rec[]>(d)); if (p) priv = await openJson<Private>(p); reports.value = rep ? await openJson<SavedReport[]>(rep).catch(() => []) : [];
   clock = Math.max(0, ...[...m.values()].map(r => r.u)); isDemo.value = false; recs.value = m; now.value = today(); jobKeys.value = priv.job ?? null;
   syncing.value = { ...syncing.value, on: !!priv.remote, repo: priv.remote?.repo ?? '', error: '' }; phase.value = 'open'; touch();
   void refresh();
@@ -57,7 +61,7 @@ export const unlock = async (text: string) => enter(await attempt(meta!, text));
 export const unlockPasskey = async () => enter(await C.passkeyUnwrap(meta!.passkey!));
 export async function addPasskey() { meta = { ...meta!, passkey: await C.passkeyWrap(secrets!) }; await db.put({ meta }); hasPasskey.value = true; }
 export async function removePasskey() { meta = { ...meta!, passkey: undefined }; await db.put({ meta }); hasPasskey.value = false; }
-export function lock() { if (isDemo.value) return endDemo(); void queue.then(() => { secrets = undefined; priv = { state: { seen: {}, pending: [], files: [] } }; recs.value = new Map(); jobKeys.value = null; }); phase.value = 'locked'; }
+export function lock() { if (isDemo.value) return endDemo(); void queue.then(() => { secrets = undefined; priv = { state: { seen: {}, pending: [], files: [] } }; recs.value = new Map(); reports.value = []; jobKeys.value = null; }); phase.value = 'locked'; }
 export async function changePass(pass: string) { meta = { ...meta!, pass: await C.wrap(secrets!, C.tidyPass(pass)) }; priv.keysChanged = true; await db.put({ meta }); await persist(); later(); }
 export async function changeRecovery(code: string) { meta = { ...meta!, recovery: await C.wrap(secrets!, C.tidyCode(code)) }; priv.keysChanged = true; await db.put({ meta }); await persist(); later(); }
 export async function eraseDevice() { await queue; await db.wipe(); location.reload(); }
@@ -75,7 +79,7 @@ export async function join(remote: Remote, text: string) {
   const { s, ...k } = await remoteKeys(github(remote), text);
   meta = { dev: C.b64(crypto.getRandomValues(new Uint8Array(6))).replace(/[+/]/g, '0'), pass: k.pass, recovery: k.recovery };
   priv = { remote, state: { seen: {}, pending: [], files: [] }, job: k.job ? { sign: '', verify: k.job } : undefined };
-  secrets = s; void navigator.storage?.persist?.(); await db.put({ meta, priv: await lockJson(priv), data: undefined }); await enter(s);
+  secrets = s; void navigator.storage?.persist?.(); await db.put({ meta, priv: await lockJson(priv), data: undefined, reports: undefined }); await enter(s);
 }
 
 // ---- changing data
@@ -128,7 +132,7 @@ const relock = (s: C.Secrets, locked: { pass: string; recovery: string }, change
   const from = await localKey(), to = await C.localKeyOf(s), out: Record<string, unknown> = {}, js = async (x: unknown) => C.lockBytes(C.utf8(JSON.stringify(x)), to);
   for (const k of (await db.keys()).filter(k => k.startsWith('file:'))) out[k] = await C.lockBytes(await C.unlockBytes((await db.get<Uint8Array>(k))!, from), to);
   const p = change(priv), m: Meta = { dev: meta!.dev, ...locked }; // the fingerprint copy held the old keys, so it goes
-  await db.put({ ...out, data: await js([...recs.value.values()]), priv: await js(p), meta: m });
+  await db.put({ ...out, data: await js([...recs.value.values()]), reports: await js(reports.value), priv: await js(p), meta: m });
   secrets = s; meta = m; priv = p; hasPasskey.value = false; jobKeys.value = p.job ?? null;
 });
 /** Runs one thing while no sync can. */
@@ -160,6 +164,11 @@ export async function takeKeys(text: string) {
     await relock(k.s, { pass: k.pass, recovery: k.recovery }, p => ({ ...p, keysChanged: false, retired: [...p.retired ?? [], old], job: k.job === p.job?.verify ? p.job : k.job ? { sign: '', verify: k.job } : undefined, state: { ...p.state, seen: {}, pending: [...recs.value.keys()] } })); });
   syncing.value = { ...syncing.value, newKeys: false, error: '' }; await syncNow();
 }
+/** Deletes every saved report, on GitHub and here. Other devices drop theirs at the next sync. */
+export async function dropReports() {
+  if (isDemo.value) { reports.value = []; return; }
+  await alone(async () => { if (priv.remote) { const gh = github(priv.remote), gone = (l: Map<string, string>) => [...l.keys()].filter(isReport); if (gone(await gh.list(REPORTS_ON || undefined)).length) await gh.swap(async l => ({ add: [], remove: gone(l) }), REPORTS_ON); } await keepReports([]); });
+}
 export async function disconnect() { clearTimeout(timer); await running?.catch(() => {}); priv.remote = undefined; await persist(); syncing.value = { ...syncing.value, on: false, repo: '', error: '' }; }
 let running: Promise<void> | null = null, next: Promise<void> | null = null, timer: ReturnType<typeof setTimeout> | undefined;
 const later = () => { clearTimeout(timer); if (priv.remote) timer = setTimeout(() => void syncNow(), 2500); };
@@ -171,7 +180,8 @@ export function syncNow(): Promise<void> {
     await shareKeys(s);
     const res = await sync(github(priv.remote!), { get recs() { return recs.value; }, secrets: s, dev: meta!.dev, job: priv.job?.verify, state: priv.state,
       apply: async l => { if (!secrets) throw new SyncError(''); const m = new Map(recs.value); if (merge(m, l).length) { clock = Math.max(clock, ...l.map(r => Math.min(r.u, Date.now() + 864e5))); recs.value = m; } }, save: async () => { if (secrets) await persist(); }, readFile: async id => { const l = await db.get<Uint8Array>('file:' + id); return l && C.unlockBytes(l, await C.localKeyOf(s)); },
-      summary: money.value.settings.claude === undefined ? undefined : money.value.settings.claude ? JSON.stringify(summary(money.value), null, 1) : null });
+      summary: money.value.settings.claude === undefined ? undefined : money.value.settings.claude ? JSON.stringify(summary(money.value), null, 1) : null,
+      reports: { have: reports.value, save: keepReports } });
     if (secrets) { await persist(); syncing.value = { ...syncing.value, busy: false, error: '', last: Date.now(), bad: res.bad.length }; }
   } catch (e) { syncing.value = { ...syncing.value, busy: false, error: e instanceof SyncError ? e.message : 'Sync stopped unexpectedly. It will try again.' }; } finally { running = null; } })();
   return running;

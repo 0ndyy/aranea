@@ -2,20 +2,20 @@
 import { batch, signal } from '@preact/signals';
 import type { ComponentChildren } from 'preact';
 /** The five places in the phone's bottom bar. Everything else opens from More. */
-export type Screen = 'home' | 'spending' | 'invest' | 'plan' | 'more' | 'recap' | 'docs' | 'accounts' | 'claude' | 'place';
+export type Screen = 'home' | 'spending' | 'invest' | 'plan' | 'more' | 'recap' | 'docs' | 'accounts' | 'claude' | 'reports' | 'place';
 export const TABS: Screen[] = ['home', 'spending', 'invest', 'plan', 'more'];
 export const wideQuery = matchMedia('(min-width: 900px)'); export const wide = signal(wideQuery.matches); wideQuery.addEventListener('change', e => { wide.value = e.matches; });
 export const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
-export const screen = signal<Screen>('home'), /** What the open page is about, when the screen is 'place': an account, a pie, one holding, a shop. */ placeId = signal(''), leaving = signal<{ s: Screen; p: string; dir: string; top: number } | null>(null), entering = signal('');
+export const screen = signal<Screen>('home'), /** What the open page is about: an account, a pie, one holding or a shop when the screen is 'place', a file when it's 'reports'. */ placeId = signal(''), leaving = signal<{ s: Screen; p: string; dir: string; top: number } | null>(null), entering = signal('');
 export const spendTab = signal<'all' | 'tx' | 'sub'>('all'), onlyCat = signal(''), onlyDay = signal(''), /** Shows where money went, or where it came from. */ spendSide = signal<'out' | 'in'>('out'), onlyFrom = signal('');
 /** Which month ("2026-11") or year ("2026") a page shows. Empty means its usual start. */
 export const spendAt = signal(''), recapAt = signal('');
-const order = (): Screen[] => wide.value ? ['home', 'spending', 'invest', 'plan', 'recap', 'docs', 'accounts', 'claude'] : ['home', 'spending', 'invest', 'plan', 'more', 'recap', 'docs', 'accounts', 'claude'];
+const order = (): Screen[] => wide.value ? ['home', 'spending', 'invest', 'plan', 'recap', 'docs', 'reports', 'accounts', 'claude'] : ['home', 'spending', 'invest', 'plan', 'more', 'recap', 'docs', 'reports', 'accounts', 'claude'];
 let t: ReturnType<typeof setTimeout> | undefined;
 /** How far down each page was scrolled, so that back returns to the same spot. */
 const tops: number[] = []; export const wantTop = { v: 0 };
 function show(s: Screen, p = '', back = false, top = 0) {
-  if (s === screen.value && p === placeId.value) return; const o = order(), deep = s === 'place' || screen.value === 'place', fwd = deep ? !back : o.indexOf(s) > o.indexOf(screen.value), main = document.querySelector('main'), up = wide.value && !deep;
+  if (s === screen.value && p === placeId.value) return; const o = order(), deep = s === 'place' || screen.value === 'place' || s === screen.value, fwd = deep ? !back : o.indexOf(s) > o.indexOf(screen.value), main = document.querySelector('main'), up = wide.value && !deep;
   leaving.value = calm() ? null : { s: screen.value, p: placeId.value, dir: up ? (fwd ? 'out-d' : 'out-u') : (fwd ? '' : 'out-l'), top: main?.scrollTop ?? 0 }; entering.value = up ? (fwd ? 'in-d' : 'in-u') : (fwd ? 'in-r' : 'in-l');
   wantTop.v = top; batch(() => { screen.value = s; placeId.value = p; }); clearTimeout(t); t = setTimeout(() => { leaving.value = null; }, 150);
 }
