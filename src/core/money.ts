@@ -34,9 +34,11 @@ const group = (s: string) => s.replace(/\B(?=(\d{3})+(?!\d))/g, NBSP);
 let hide = () => false;
 /** The app can ask for every amount to show as dots. Things that aren't about the person, like exchange rates, pass `open`. */
 export const hideWhen = (f: () => boolean) => { hide = f; };
+/** How many places an amount shows. Crowns are whole unless `exact` is asked for, but less than one crown never turns into 0. */
+export const places = (amt: number, cur = 'CZK', exact = false) => { const dp = CURRENCIES[cur]?.dp ?? 2, a = Math.abs(amt); return (exact && a % 1 > 0.004) || (a >= 0.005 && a < 1) ? 2 : dp; };
 export function fmt(amt: number, cur = 'CZK', o: { sign?: boolean; exact?: boolean; open?: boolean } = {}): string {
   const c = CURRENCIES[cur] ?? { sym: cur, after: true, dp: 2, words: [] };
-  const dp = o.exact && Math.abs(amt % 1) > 0.004 ? 2 : c.dp;
+  const dp = places(amt, cur, o.exact);
   const [i, d] = Math.abs(amt).toFixed(dp).split('.');
   const zero = Number(Math.abs(amt).toFixed(dp)) === 0;
   const n = d ? `${group(i)}${cur === 'CZK' ? ',' : '.'}${d}` : group(i);

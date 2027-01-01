@@ -2,7 +2,7 @@ import type { ComponentChildren } from 'preact';
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import NumberFlow from 'number-flow';
 import { ATM, colorOf, FRIENDS, GIFTS, INCOME, INTEREST, INVEST, NONE, OWN, PENSION, REFUND } from '../core/categories.ts';
-import { CURRENCIES, fmt, MINUS, parseAmount } from '../core/money.ts';
+import { CURRENCIES, fmt, MINUS, parseAmount, places } from '../core/money.ts';
 import { money } from '../store/app.ts';
 import { hidden } from './hide.ts';
 import { closeSheet } from './nav.ts';
@@ -36,14 +36,14 @@ export function Seg<K extends string>({ items, value, on, label }: { items: [K, 
   return <div class="seg" role="group" aria-label={label}><span class="thumb" aria-hidden="true" style={{ width: `calc((100% - ${6 + 4 * (n - 1)}px) / ${n})`, transform: `translateX(calc(${100 * i}% + ${4 * i}px))` }} />{items.map(([k, l]) => <button type="button" key={k} aria-pressed={k === value} onClick={() => on(k)}>{l}</button>)}</div>;
 }
 /** What came in is green, what went out is orange. */
-export const Signed = ({ v }: { v: number }) => <span class={Math.abs(v) < 0.5 ? '' : v > 0 ? 'up' : 'down'}>{fmt(v, 'CZK', { sign: true })}</span>;
+export const Signed = ({ v, exact }: { v: number; exact?: boolean }) => <span class={Math.abs(v) < 0.005 ? '' : v > 0 ? 'up' : 'down'}>{fmt(v, 'CZK', { sign: true, exact })}</span>;
 export const Chips = <K extends string>({ items, value, on, cats }: { items: readonly K[]; value?: K; on: (k: K) => void; cats?: boolean }) => <div class="row wrap g6">{items.map(k => <button type="button" key={k} class={'chip' + (cats ? ' cc' : '')} aria-pressed={k === value} onClick={() => on(k)}>{cats ? <CatIcon c={k} z={26} /> : null}{k}</button>)}</div>;
 
 /** An amount whose digits roll to the new value. */
 export function Roll(p: Rolled) { return hidden.value ? <span class="dots">{p.pre}{fmt(p.v, p.cur)}</span> : <Digits {...p} />; }
 type Rolled = { v: number; cur?: string; sign?: boolean; pre?: string; /** Show what's after the decimal point when there is something. */ exact?: boolean };
 function Digits({ v, cur = 'CZK', sign, pre = '', exact }: Rolled) {
-  const ref = useRef<any>(null), first = useRef(true), c0 = CURRENCIES[cur] ?? { sym: cur, after: true, dp: 2 }, c = exact && Math.abs(v % 1) > 0.004 ? { ...c0, dp: 2 } : c0;
+  const ref = useRef<any>(null), first = useRef(true), c0 = CURRENCIES[cur] ?? { sym: cur, after: true, dp: 2 }, c = { ...c0, dp: places(v, cur, exact) };
   useLayoutEffect(() => { const e = ref.current; if (typeof e?.update !== 'function') return; const E = 'cubic-bezier(0.23,1,0.32,1)', r = Number(v.toFixed(c.dp));
     if (first.current) { e.transformTiming = { duration: 450, easing: E }; e.spinTiming = { duration: 450, easing: E }; e.opacityTiming = { duration: 220, easing: 'ease-out' }; first.current = false; }
     e.locales = c.after ? 'cs-CZ' : 'en-US'; e.format = { minimumFractionDigits: c.dp, maximumFractionDigits: c.dp, useGrouping: !!c.after };

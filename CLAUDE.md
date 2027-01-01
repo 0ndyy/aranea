@@ -7,7 +7,7 @@ Preact 11, TypeScript, Vite. No server. English text, Czech crowns as the main c
 - The app is read-only towards banks and brokers: no payments, orders or account edits.
 - Trading 212 keys live only as secrets of the private data repository. The app never sees them.
 - Claude may read `summary.json` and `trading212.json` in the data repository and never writes there.
-- Amount fields accept `40kc`, `15eur`, `55$`, `21bht`, `120+45`. Show symbols, not codes.
+- Amount fields accept `40kc`, `15eur`, `55$`, `21bht`, `120+45`. Show symbols, not codes. Crowns show whole, but an amount under one crown never shows as 0 (`places`), and dividends, interest and trades show `exact`.
 - Own transfers between accounts never count as spending or income. Pension savings don't either: the bank runs them, so they have their own place in the net worth (`group: 'pension'`) and never join the person's investments.
 - Colours carry meaning: `KIND_COLORS` for kinds of money, `COLORS` for categories (check changes for colour blindness), green for money in, orange for money out, amber only for "now" and "look here".
 

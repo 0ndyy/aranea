@@ -17,7 +17,7 @@ export interface SubRow { key: string; id?: string; name: string; amt: number; c
 export type Range = 'm1' | 'm6' | 'y1' | 'all';
 /** `go` is where a row leads: 'spending', 'income', 'rates' or the id of an account's page. */
 export interface Paid { id: string; date: Day; czk: number; name: string; where: string; go: string; tx?: boolean }
-export interface Change { name: string; amt: number; go?: string; note?: string }
+export interface Change { name: string; amt: number; go?: string; note?: string; /** Small amounts matter here, so show what's after the decimal point. */ exact?: boolean }
 
 /** Each kind of money has its own colour everywhere. A second account of the same kind gets a darker step of it. */
 export const KIND_COLORS: Record<Source['group'], string[]> = { bank: ['#7FA6D6', '#5D7FA9', '#465F80', '#384B64'], invest: ['#5BB0A0', '#43867A', '#33665D', '#284F48'], pension: ['#9A88D1'], thing: ['#7A828E'] };
@@ -137,9 +137,9 @@ export function compute(recs: Recs, now: Day = realToday()) {
     const pa = (d: Day) => groupAt('pension', d), grown = pa(to) - pa(from) - sentTo(from, to); if (Math.abs(grown) >= 1) rows.push({ name: PENSION, amt: grown, go: penBanks[0]?.id ?? 'pension' });
     const only = [...fxCur]; if (only.length) rows.push({ name: only.length === 1 && only[0] === 'EUR' ? 'Euro to crown rate' : 'Exchange rates', amt: fx, go: 'rates' });
     const inc = sum(inside, t => t.income), sp = sum(inside, t => t.spend), rf = sum(inside, t => t.cat === REFUND ? -t.spend : 0), th = sum(things.filter(t => t.v.date > from && t.v.date <= to), t => czk(t.v.amt, t.v.cur, t.v.date)), lost = sum(things.filter(t => t.v.gone && t.v.date <= from && t.v.gone > from && t.v.gone <= to), t => czk(t.v.amt, t.v.cur, t.v.gone!));
-    rows.push({ name: INTEREST, amt: paid, go: 'paid' }, { name: 'Money in', amt: inc - interest, go: 'income', note: interest >= 1 ? 'without the interest' : undefined }, { name: REFUND, amt: rf, go: 'refunds' }, { name: 'Spending', amt: -sp - rf, go: 'spending', note: rf >= 1 ? 'before refunds' : undefined }, { name: 'New things I own', amt: th, go: 'things' }, { name: "Things I don't own any more", amt: -lost, go: 'things' });
+    rows.push({ name: INTEREST, amt: paid, go: 'paid', exact: true }, { name: 'Money in', amt: inc - interest, go: 'income', note: interest >= 0.005 ? 'without the interest' : undefined }, { name: REFUND, amt: rf, go: 'refunds' }, { name: 'Spending', amt: -sp - rf, go: 'spending', note: rf >= 1 ? 'before refunds' : undefined }, { name: 'New things I own', amt: th, go: 'things' }, { name: "Things I don't own any more", amt: -lost, go: 'things' });
     const rest = total - sum(rows, r => r.amt); rows.push({ name: 'Other moves', amt: rest, note: 'transfers and rounding' });
-    return { rows: rows.filter(r => Math.abs(r.amt) >= 1), total };
+    return { rows: rows.filter(r => Math.abs(r.amt) >= (r.exact ? 0.005 : 1)), total };
   };
 
   // ---- spending in any stretch of days
