@@ -7,7 +7,7 @@ import { closeSheet, entering, go, leaving, resetNav, screen, sheet, sheetDepth,
 import { Freshness, SCREENS, TITLES } from './ui/screens.tsx';
 import { placeName, rootOf } from './ui/place.tsx';
 import { Locked, Welcome } from './ui/start.tsx';
-import { hidden, toggleHidden, watchShake } from './ui/hide.ts';
+import { hidden, toggleHidden, watchFlip } from './ui/hide.ts';
 import { resetGraph } from './ui/graph.tsx';
 
 const SIDE: [Screen, string][] = [['home', 'Home'], ['spending', 'Spending'], ['invest', 'Investments'], ['plan', 'Plan'], ['recap', 'Recap'], ['docs', 'Documents'], ['accounts', 'Accounts'], ['claude', 'Claude']];
@@ -49,7 +49,7 @@ function App() {
 }
 // Another page could show Aranea inside itself and trick a person into pressing things, so it only opens on its own.
 if (window.top !== window.self) render(<p style="padding:24px">Aranea only opens in its own window. <a href={location.href} target="_blank" rel="noopener noreferrer">Open it</a></p>, document.getElementById('app')!);
-else { render(<App />, document.getElementById('app')!); void boot(); watch(); watchShake(); }
+else { render(<App />, document.getElementById('app')!); void boot(); watch(); watchFlip(); }
 // The page only lets a script address through this one rule, and it knows one address.
 const workerUrl = (): string => { const t = (window as any).trustedTypes; return t ? t.createPolicy('aranea', { createScriptURL: () => './sw.js' }).createScriptURL('') : './sw.js'; };
 if (window.top === window.self && 'serviceWorker' in navigator && import.meta.env.PROD && (location.protocol === 'https:' || location.hostname === 'localhost')) addEventListener('load', () => void navigator.serviceWorker.register(workerUrl()));

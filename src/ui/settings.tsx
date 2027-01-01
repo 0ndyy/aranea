@@ -4,7 +4,7 @@ import { addPasskey, changePass, changeRecovery, connect, disconnect, eraseDevic
 import { canPasskey, newPassphrase, newRecovery, tidyCode, tidyPass, weakPass } from '../store/crypto.ts';
 import { Btn, Card, Danger, Go, Head, Line, Seg, Text } from './bits.tsx';
 import { closeSheet, openSheet, say } from './nav.ts';
-import { askMotion, buzz, HARD, motion, motionAllowed } from './hide.ts';
+import { askMotion, buzz, DOWN, motion, motionAllowed } from './hide.ts';
 
 const passkeyOk = signal(false); void canPasskey().then(x => { passkeyOk.value = x; }).catch(() => {});
 /** Set when the browser offers to install the app. */
@@ -42,7 +42,6 @@ function NewKeys() {
 }
 function TakeKeys() { const [t, setT] = useState(''); return <><p>Type the passphrase or recovery code you wrote down when you made the new keys. After that it also unlocks this device.</p><Text l="New passphrase" v={t} on={setT} type="password" /><Go t="Use the new keys" busy="Unlocking" disabled={!t.trim()} on={async () => { await takeKeys(t); closeSheet(); say('This device uses the new keys'); }} /></>; }
 function NewCode() { const [c] = useState(newRecovery()); return <><p>Write this on paper. It replaces the old code.</p><div class="code mono">{c}</div><Go t="I wrote it down, use it" busy="Locking" on={async () => { await changeRecovery(c); closeSheet(); say('Recovery code changed'); }} /></>; }
-/** Shows live what the motion sensor feels, so it's clear why a shake does nothing. */
 /** The browser this runs in, as far as it says. Each one hides the switch in its own place. */
 const browser = () => { const u = navigator.userAgent; return 'brave' in navigator ? 'Brave' : /SamsungBrowser/.test(u) ? 'Samsung Internet' : /Firefox/.test(u) ? 'Firefox' : /EdgA?\//.test(u) ? 'Edge' : /OPR\//.test(u) ? 'Opera' : /Chrome\//.test(u) ? 'Chrome' : ''; };
 /** How to let the browser ask. Nobody has to allow motion sensors for every site, so the steps never say so. */
@@ -50,24 +49,25 @@ function MotionSteps() {
   const b = browser(), app = matchMedia('(display-mode: standalone)').matches, chrome = b === 'Chrome' || b === 'Brave';
   return <><ol style="margin:0;padding-left:20px;line-height:1.6" class="t13">{app ? <li>Open {b ? <strong>{b}</strong> : 'the browser you installed Aranea from'} itself. The setting isn't in Aranea or in the phone's settings.</li> : null}
     {chrome ? <><li>Tap the three dots, <strong>Settings</strong>, <strong>Site settings</strong>, then <strong>Motion sensors</strong>.</li><li>Choose <strong>Sites can ask</strong>. No site gets them without your yes. If 0ndyy.github.io is listed there as blocked, tap it and remove the block.</li></> : <li>In its settings, look for site permissions, then motion sensors, and choose that sites can ask.</li>}
-    <li>Come back here and tap <strong>Allow shaking</strong>. That covers only Aranea.</li></ol>
+    <li>Come back here and tap <strong>Allow flipping</strong>. That covers only Aranea.</li></ol>
     <p class="t13 mut">Only on and off, without "ask"? Leave it off. Open 0ndyy.github.io/aranea in {b || 'the browser'}, tap the icon left of the address and look for motion sensors under Permissions, which is for this one site. If it isn't there, the eye icon hides amounts just the same.</p></>;
 }
-function ShakeTest() {
-  const [, tick] = useState(0), [may, setMay] = useState<PermissionState | ''>(''), start = useState(() => ({ n: motion.n, at: Date.now(), now: 0, top: 0, shakes: motion.shakes }))[0]; useEffect(() => { const look = () => void motionAllowed().then(setMay), t = setInterval(() => tick(x => x + 1), 80), u = setInterval(look, 1000); look(); return () => { clearInterval(t); clearInterval(u); }; }, []);
-  const got = motion.n > start.n, late = !got && Date.now() - start.at > 1500, why = got ? '' : may === 'prompt' ? 'ask' : may === 'denied' || (late && motion.error === 'NotAllowedError') ? 'blocked' : !late ? '' : may === 'granted' ? 'phone' : 'silent', force = got ? motion.force : 0, ok = motion.shakes > start.shakes; start.now = Math.max(start.now * 0.97, force); start.top = Math.max(start.top, force);
+/** Shows live what the motion sensor feels, so it's clear why a flip does nothing. The screen can't be read while it faces down, so it also remembers. */
+function FlipTest() {
+  const [, tick] = useState(0), [may, setMay] = useState<PermissionState | ''>(''), start = useState(() => ({ n: motion.n, at: Date.now(), top: 0, slow: false, flips: motion.flips }))[0]; useEffect(() => { const look = () => void motionAllowed().then(setMay), t = setInterval(() => tick(x => x + 1), 80), u = setInterval(look, 1000); look(); return () => { clearInterval(t); clearInterval(u); }; }, []);
+  const got = motion.n > start.n, late = !got && Date.now() - start.at > 1500, why = got ? '' : may === 'prompt' ? 'ask' : may === 'denied' || (late && motion.error === 'NotAllowedError') ? 'blocked' : !late ? '' : may === 'granted' ? 'phone' : 'silent', turn = got ? motion.turn : 0, ok = motion.flips > start.flips; if (got) { start.top = Math.max(start.top, turn); start.slow ||= motion.slow; }
   const ask = async () => { const r = await askMotion(); setMay(r); start.at = Date.now(); start.n = motion.n; if (r === 'denied') say('The browser said no'); };
-  const text = ok ? 'It works. Amounts hide and show with each shake.' : why === 'ask' ? 'Your browser asks before Aranea can feel a shake. Your yes covers only Aranea.' : why === 'blocked' ? `${browser() || 'The browser'} blocks the motion sensors for Aranea.` : why === 'phone' ? 'The browser allows it, but the phone gives no motion data.' : why ? 'The browser gives Aranea no motion data.' : got ? 'Shake the phone there and back, twice. The bar has to reach the end each time.' : 'Listening';
-  return <><p role="status">{text}</p>{why ? null : <span class="shake" aria-hidden="true"><i style={{ transform: `scaleX(${Math.min(1, start.now / HARD)})` }} /></span>}{got ? <p class="t13 mut num">Hardest so far {start.top.toFixed(1)}, a shake needs {HARD}</p> : null}
-    {why === 'ask' ? <div class="row"><Btn solid on={() => void ask()}>Allow shaking</Btn></div> : why === 'phone' ? <p class="t13">Pull down the quick settings at the top of the phone. If there is a tile called Sensors off, turn it off. Then restart the phone.</p> : why ? <MotionSteps /> : null}
-    {why && why !== 'ask' ? <div class="row"><Btn on={() => void ask()}>{why === 'phone' ? 'Try again' : 'Allow shaking'}</Btn></div> : null}{why && why !== 'ask' ? <p class="t12 mut">If it stays like this, tell Claude: {browser() || 'unknown browser'}, {may || 'no answer'}, {motion.error || 'no error'}.</p> : null}<BuzzTest /></>;
+  const text = ok ? 'It works. Each time you turn the phone screen down, amounts hide or show.' : why === 'ask' ? 'Your browser asks before Aranea can feel the phone turn over. Your yes covers only Aranea.' : why === 'blocked' ? `${browser() || 'The browser'} blocks the motion sensors for Aranea.` : why === 'phone' ? 'The browser allows it, but the phone gives no motion data.' : why ? 'The browser gives Aranea no motion data.' : got ? 'Turn the phone screen down in one quick move, as if you put it on a table. You feel a light tick. Then turn it back and look here.' : 'Listening';
+  return <><p role="status">{text}</p>{why ? null : <span class="meter" aria-hidden="true"><i style={{ transform: `scaleX(${Math.min(1, turn / DOWN)})` }} /></span>}{got && !ok ? <p class="t13 mut num">{start.slow ? 'It did face down, but the turn was too slow. Do it in under a second.' : `Turned to ${Math.round(start.top)}° so far, it has to reach ${DOWN}°.`}</p> : null}
+    {why === 'ask' ? <div class="row"><Btn solid on={() => void ask()}>Allow flipping</Btn></div> : why === 'phone' ? <p class="t13">Pull down the quick settings at the top of the phone. If there is a tile called Sensors off, turn it off. Then restart the phone.</p> : why ? <MotionSteps /> : null}
+    {why && why !== 'ask' ? <div class="row"><Btn on={() => void ask()}>{why === 'phone' ? 'Try again' : 'Allow flipping'}</Btn></div> : null}{why && why !== 'ask' ? <p class="t12 mut">If it stays like this, tell Claude: {browser() || 'unknown browser'}, {may || 'no answer'}, {motion.error || 'no error'}.</p> : null}<BuzzTest /></>;
 }
 function BuzzTest() {
   const [r, set] = useState<ReturnType<typeof buzz>>();
   return <><div class="row"><Btn on={() => set(buzz())}>Try the vibration</Btn></div>{!r ? null : r !== 'sent' ? <p class="t13" role="status">{r === 'none' ? "This browser can't make the phone vibrate. Chrome on Android can." : 'The browser refused to vibrate. Close Aranea completely, open it again and try once more.'}</p>
-    : <div class="col g6 t13" role="status"><span>The browser accepted it, so you should have felt two pulses. If you felt nothing, the phone is holding it back:</span><ol style="margin:0;padding-left:20px;line-height:1.6"><li>Turn silent mode off. Chrome never vibrates in it, but the vibrate mode is fine.</li><li>In the phone's settings, search for "vibration". Turn vibration on, along with touch feedback and media vibration, and raise their strength.</li><li>Turn battery saver off.</li></ol></div>}</>;
+    : <div class="col g6 t13" role="status"><span>The browser accepted it, so you should have felt one light tick. If you felt nothing, the phone is holding it back:</span><ol style="margin:0;padding-left:20px;line-height:1.6"><li>Turn silent mode off. Chrome never vibrates in it, but the vibrate mode is fine.</li><li>In the phone's settings, search for "vibration". Turn vibration on, along with touch feedback and media vibration, and raise their strength.</li><li>Turn battery saver off.</li></ol></div>}</>;
 }
-export const showShakeTest = () => openSheet('Test shake and vibration', () => <ShakeTest />);
+export const showFlipTest = () => openSheet('Test the flip and vibration', () => <FlipTest />);
 export function Security() {
   const m = money.value; if (isDemo.value) return null; const [e, setE] = useState('');
   return <Card cls="pad16"><Head t="Lock"><Btn on={lock}>Lock now</Btn></Head><div class="col g6"><span class="t13 mut">Lock by itself after</span><Seg label="Lock after" items={[['1', '1 min'], ['5', '5 min'], ['30', '30 min']]} value={String(m.settings.lockMin ?? 5)} on={k => void patch('settings', 'settings', { lockMin: +k })} /></div>
